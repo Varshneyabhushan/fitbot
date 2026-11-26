@@ -37,9 +37,9 @@ Names are Health Connect's, written in lowercase with underscores (`resting_hear
 
 | Part | Meaning | From |
 |---|---|---|
-| time | a point (`time`) or an interval (`start_time`, `end_time`), each with its UTC offset | Health Connect: instantaneous, interval and series records keep the zone offset of each time |
-| origin | `source` (which integration), `source_id` (the source's own id for the record), `device` (type, manufacturer, model), `recording_method` | Health Connect `Metadata`: data origin, client record id, `Device` (`watch`, `phone`, `scale`, `ring`, `fitness_band`, `chest_strap`, ...), recording method (`actively_recorded`, `automatically_recorded`, `manual_entry`, `unknown`) |
-| local date | the calendar date where the record happened, from its time and offset | follows from the offset |
+| time | a point (`time`) or an interval (`start_time`, `end_time`), in UTC; each of the record's times with its UTC offset when the source gives one, and the local time that implies | Health Connect: instantaneous, interval and series records keep the zone offset of each time; a record's parts have times only |
+| origin | `source` (which integration), `source_id` (the source's own id for the record; optional), `device` (type, manufacturer, model), `recording_method` | Health Connect `Metadata`: data origin, client record id, `Device` (`watch`, `phone`, `scale`, `ring`, `fitness_band`, `chest_strap`, ...), recording method (`actively_recorded`, `automatically_recorded`, `manual_entry`); "unknown" is stored as missing |
+| no date | a record has no calendar date: for an interval, which date it belongs to is a reader's choice | the local times are facts; the date is a choice |
 | extra | anything else the source sent about this measurement | fitbot's sidecar (see Decisions, 3) |
 
 ## The measures
@@ -93,7 +93,8 @@ known), `out_of_bed`, `light`, `deep`, `rem`, `awake_in_bed`.
 
 ## Facts that follow by definition
 
-These are computed, never stored as separate truths, and each has a source:
+These follow from the measures; each has a source. A reader computes them from the
+measures rather than trusting a separately stored total:
 
 | Fact | Definition | From |
 |---|---|---|

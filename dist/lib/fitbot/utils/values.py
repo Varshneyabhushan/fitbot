@@ -15,9 +15,8 @@ from typing import Any
 from fitbot.errors import InvalidInput
 
 _OFFSET_RE = re.compile(r"^[+-](\d{2}):(\d{2})$")
-# The range of UTC offsets in use anywhere: UTC-12:00 to UTC+14:00.
-_OFFSET_MIN = dt.timedelta(hours=-12)
-_OFFSET_MAX = dt.timedelta(hours=14)
+# The range of java.time.ZoneOffset, which Health Connect uses for offsets: -18:00 to +18:00.
+_OFFSET_LIMIT = dt.timedelta(hours=18)
 
 
 def parse_time(value: Any, field: str) -> dt.datetime:
@@ -47,16 +46,25 @@ def now() -> str:
 
 
 def parse_offset(value: Any, field: str) -> dt.timedelta:
-    """A UTC offset written +HH:MM or -HH:MM."""
+    """A UTC offset written Z, +HH:MM or -HH:MM."""
+    if value == "Z":
+        return dt.timedelta(0)
     match = _OFFSET_RE.match(value) if isinstance(value, str) else None
     if not match:
-        raise InvalidInput("must look like +05:30 or -04:00", field)
+        raise InvalidInput("must look like Z, +05:30 or -04:00", field)
     hours, minutes = int(match.group(1)), int(match.group(2))
     delta = dt.timedelta(hours=hours, minutes=minutes)
     delta = -delta if value.startswith("-") else delta
-    if minutes >= 60 or not _OFFSET_MIN <= delta <= _OFFSET_MAX:
-        raise InvalidInput("out of the range of UTC offsets in use", field)
+    if minutes >= 60 or abs(delta) > _OFFSET_LIMIT:
+        raise InvalidInput("must be between -18:00 and +18:00", field)
     return delta
+
+
+def format_offset(delta: dt.timedelta) -> str:
+    """An offset written +HH:MM, so one offset is always written the same way."""
+    minutes = int(delta.total_seconds() // 60)
+    sign = "-" if minutes < 0 else "+"
+    return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
 
 
 def local_time(utc: str, offset: str) -> str:
@@ -83,17 +91,9 @@ def check_number(value: Any, field: str, low: float | None, high: float | None,
     return value
 
 
-def check_bool(value: Any, field: str) -> int:
-    if not isinstance(value, bool):
-        raise InvalidInput("must be true or false", field)
-    return 1 if value else 0
-
-
-def check_text(value: Any, field: str, max_length: int | None) -> str:
+def check_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise InvalidInput("must be non-empty text", field)
-    if max_length is not None and len(value) > max_length:
-        raise InvalidInput(f"longer than {max_length} characters", field)
     return value
 
 
@@ -108,18 +108,16 @@ def _depth(value: Any, level: int = 1) -> int:
     return max([level, *(_depth(child, level + 1) for child in children)])
 
 
-def check_extra(value: Any, max_bytes: int, max_depth: int) -> str:
-    """``extra`` is a JSON object within the size and depth limits, stored compact."""
-    if value is None:
-        return "{}"
+def check_json_object(value: Any, field: str, max_bytes: int, max_depth: int) -> str:
+    """A JSON object within the size and depth limits, as compact JSON text."""
     if not isinstance(value, dict):
-        raise InvalidInput("must be a JSON object", "extra")
+        raise InvalidInput("must be a JSON object", field)
     try:
         text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     except ValueError as exc:
-        raise InvalidInput(f"not valid JSON: {exc}", "extra") from exc
+        raise InvalidInput(f"not valid JSON: {exc}", field) from exc
     if len(text.encode("utf-8")) > max_bytes:
-        raise InvalidInput(f"larger than {max_bytes} bytes", "extra")
+        raise InvalidInput(f"larger than {max_bytes} bytes", field)
     if _depth(value) > max_depth:
-        raise InvalidInput(f"nested deeper than {max_depth} levels", "extra")
+        raise InvalidInput(f"nested deeper than {max_depth} levels", field)
     return text

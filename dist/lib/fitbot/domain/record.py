@@ -1,19 +1,22 @@
 """What every health record is, following Android Health Connect's record model.
 
 - **Time.** A point measure has a ``time``; an interval measure has a ``start_time`` and an
-  ``end_time``, the end after the start. Times are ISO 8601 and stored in UTC. Each time
-  may carry the UTC offset where it happened (``time_offset``, ``start_offset``,
-  ``end_offset``), and the local time that offset implies is stored with it. No calendar
-  date is assigned to a record: for an interval, which date it belongs to is a reader's
-  choice, not a fact.
+  ``end_time``, the end after the start. Times are ISO 8601 and stored in UTC. Each of the
+  record's times may carry the UTC offset where it happened (``time_offset``,
+  ``start_offset``, ``end_offset``), and the local time that offset implies is stored with
+  it. An offset is taken only from these fields, never guessed from how a timestamp is
+  written. No calendar date is assigned to a record: for an interval, which date it
+  belongs to is a reader's choice, not a fact.
 - **Origin.** ``source_id`` is the source's own id for the record (Health Connect's client
-  record id), so sending a record again updates it. ``device_type``,
-  ``device_manufacturer`` and ``device_model`` describe the device, and
-  ``recording_method`` how the data was recorded, with Health Connect's vocabularies.
-  The source itself is the writer's registered source, not part of the record.
+  record id); a record that has one is updated when sent again. It is optional, as in
+  Health Connect. ``device_type``, ``device_manufacturer`` and ``device_model`` describe
+  the device, and ``recording_method`` how the data was recorded, with Health Connect's
+  vocabularies; "unknown" is stored as missing. The source itself is the writer's
+  registered source, not part of the record.
 - **Parts.** Some measures carry a list of parts that belong to the record: a sleep
-  session's stages, a heart-rate record's samples, an exercise session's laps. A part has
-  its own time and fields.
+  session's stages, a heart-rate record's samples (a "series" in Health Connect: an
+  interval record with point parts), an exercise session's laps. As in Health Connect, a
+  part has its own times but no offsets: the record's offsets apply to it.
 - **extra.** Anything else the source sent about this measurement, as a JSON object.
 
 Every measured field is optional unless the measure makes no sense without it; missing
@@ -32,7 +35,8 @@ from fitbot.utils.schema import Field, check_fields, reject_unknown
 POINT = "point"
 INTERVAL = "interval"
 
-# Health Connect, Device.TYPE_*.
+# Health Connect, Device.TYPE_*. The last seven (from consumer_medical_device) need Health
+# Connect's FEATURE_EXTENDED_DEVICE_TYPES and otherwise read as TYPE_UNKNOWN there.
 DEVICE_TYPES = (
     "unknown", "watch", "phone", "scale", "ring", "head_mounted", "fitness_band",
     "chest_strap", "smart_display", "consumer_medical_device", "glasses", "hearable",
@@ -42,10 +46,12 @@ DEVICE_TYPES = (
 RECORDING_METHODS = ("unknown", "actively_recorded", "automatically_recorded", "manual_entry")
 
 ORIGIN_FIELDS = (
-    Field("device_type", "choice", "the kind of device that recorded it", choices=DEVICE_TYPES),
+    Field("device_type", "choice", "the kind of device that recorded it", choices=DEVICE_TYPES,
+          missing=("unknown",)),
     Field("device_manufacturer", "text", "the device's manufacturer"),
     Field("device_model", "text", "the device's model"),
-    Field("recording_method", "choice", "how it was recorded", choices=RECORDING_METHODS),
+    Field("recording_method", "choice", "how it was recorded", choices=RECORDING_METHODS,
+          missing=("unknown",)),
 )
 
 
@@ -73,10 +79,12 @@ class Measure:
     doc: str
     shape: str  # POINT or INTERVAL
     fields: tuple[Field, ...]
+    adopted_from: str  # the standard's definition this measure follows, e.g. a record class
     parts: tuple[Part, ...] = ()
-    adopted_from: str = ""  # the standard's definition this measure follows
 
     def __post_init__(self) -> None:
+        if not self.adopted_from.strip():
+            raise ValueError(f"{self.name}: say which standard's definition it follows")
         if any(p.within_record for p in self.parts) and self.shape != INTERVAL:
             raise ValueError(f"{self.name}: parts within the record need an interval record")
 
@@ -96,30 +104,33 @@ class CheckedRecord:
 
 
 def _time_names(shape: str) -> tuple[tuple[str, str, str], ...]:
-    """(time, offset, local time) column names for a shape."""
+    """(time, offset, local time) names for a shape."""
     if shape == POINT:
         return (("time", "time_offset", "time_local"),)
     return (("start_time", "start_offset", "start_local"), ("end_time", "end_offset", "end_local"))
 
 
-def _time_keys(shape: str) -> set[str]:
-    return {name for time, offset, _ in _time_names(shape) for name in (time, offset)}
+def _time_keys(shape: str, with_offsets: bool) -> set[str]:
+    return {name for time, offset, _ in _time_names(shape)
+            for name in ((time, offset) if with_offsets else (time,))}
 
 
-def _times(shape: str, item: dict[str, Any], where: str) -> dict[str, Any]:
-    """The stored time columns, with the local time wherever an offset is given."""
+def _times(shape: str, item: dict[str, Any], where: str, with_offsets: bool) -> dict[str, Any]:
+    """The stored time columns; for a record, also its offsets and the local times they
+    imply. A part has no offsets of its own."""
     out: dict[str, Any] = {}
     for time_name, offset_name, local_name in _time_names(shape):
         if item.get(time_name) is None:
             raise InvalidInput("is required", f"{where}{time_name}")
         out[time_name] = V.format_time(V.parse_time(item[time_name], f"{where}{time_name}"))
+        if not with_offsets:
+            continue
         offset = item.get(offset_name)
         if offset is None:
             out[offset_name] = out[local_name] = None
         else:
-            V.parse_offset(offset, f"{where}{offset_name}")
-            out[offset_name] = offset
-            out[local_name] = V.local_time(out[time_name], offset)
+            out[offset_name] = V.format_offset(V.parse_offset(offset, f"{where}{offset_name}"))
+            out[local_name] = V.local_time(out[time_name], out[offset_name])
     if shape == INTERVAL and out["end_time"] <= out["start_time"]:
         raise InvalidInput("must be after start_time", f"{where}end_time")
     return out
@@ -133,9 +144,9 @@ def _check_parts(part: Part, items: Any, record: dict[str, Any]) -> list[dict[st
         where = f"{part.name}[{index}]."
         if not isinstance(item, dict):
             raise InvalidInput("must be an object", f"{part.name}[{index}]")
-        reject_unknown(item, _time_keys(part.shape) | {f.name for f in part.fields},
-                       f"a {part.name} item", where)
-        row = _times(part.shape, item, where)
+        reject_unknown(item, _time_keys(part.shape, with_offsets=False)
+                       | {f.name for f in part.fields}, f"a {part.name} item", where, _EXTRA_HINT)
+        row = _times(part.shape, item, where, with_offsets=False)
         row.update(check_fields(part.fields, item, where))
         if part.within_record:
             first = row["time"] if part.shape == POINT else row["start_time"]
@@ -152,20 +163,27 @@ def _check_parts(part: Part, items: Any, record: dict[str, Any]) -> list[dict[st
     return rows
 
 
+_EXTRA_HINT = "anything else the source sent goes in the record's extra"
+
+
 def check_record(measure: Measure, record: Any, extra_max_bytes: int,
                  extra_max_depth: int) -> CheckedRecord:
     """Validate one incoming record of ``measure``: the row to store, and its parts."""
     if not isinstance(record, dict):
         raise InvalidInput("each record must be a JSON object")
-    reject_unknown(record, _time_keys(measure.shape) | {"source_id", "extra"}
+    reject_unknown(record, _time_keys(measure.shape, with_offsets=True) | {"source_id", "extra"}
                    | {f.name for f in ORIGIN_FIELDS + measure.fields}
-                   | {p.name for p in measure.parts}, f"a {measure.name} record", "")
+                   | {p.name for p in measure.parts}, f"a {measure.name} record", "",
+                   _EXTRA_HINT)
     source_id = record.get("source_id")
-    if isinstance(source_id, bool) or not isinstance(source_id, (str, int)) or source_id == "":
-        raise InvalidInput("is required: the record's id in its source", "source_id")
-    row: dict[str, Any] = {"source_id": str(source_id)}
-    row.update(_times(measure.shape, record, ""))
+    if source_id is not None and (isinstance(source_id, bool) or not isinstance(source_id, (str, int))
+                                  or str(source_id).strip() == ""):
+        raise InvalidInput("must be the record's id in its source, or left out", "source_id")
+    row: dict[str, Any] = {"source_id": None if source_id is None else str(source_id)}
+    row.update(_times(measure.shape, record, "", with_offsets=True))
     row.update(check_fields(ORIGIN_FIELDS + measure.fields, record, ""))
-    row["extra"] = V.check_extra(record.get("extra"), extra_max_bytes, extra_max_depth)
+    extra = record.get("extra")
+    row["extra"] = "{}" if extra is None else V.check_json_object(
+        extra, "extra", extra_max_bytes, extra_max_depth)
     parts = {p.name: _check_parts(p, record.get(p.name, []), row) for p in measure.parts}
     return CheckedRecord(row, parts)

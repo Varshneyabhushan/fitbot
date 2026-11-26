@@ -19,10 +19,10 @@ class FitbotError(Exception):
         self.details = details
 
     def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"code": self.code, "message": self.message}
+        out: dict[str, Any] = dict(self.details)
+        out.update({"code": self.code, "message": self.message})
         if self.field is not None:
             out["field"] = self.field
-        out.update(self.details)
         return out
 
 

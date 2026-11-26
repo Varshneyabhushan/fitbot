@@ -23,10 +23,14 @@ class TimeTest(unittest.TestCase):
         self.assertEqual(V.local_time("2026-11-26T01:10:00.000Z", "-08:00"),
                          "2026-11-25T17:10:00.000-08:00")
 
-    def test_offsets_in_use(self):
-        for good in ("+00:00", "+05:45", "+14:00", "-12:00", "-09:30"):
+    def test_one_offset_is_written_one_way(self):
+        self.assertEqual(V.format_offset(V.parse_offset("Z", "o")), "+00:00")
+        self.assertEqual(V.format_offset(V.parse_offset("-09:30", "o")), "-09:30")
+
+    def test_offsets_are_zone_offsets(self):
+        for good in ("Z", "+00:00", "+05:45", "+14:00", "-12:00", "-09:30", "+18:00", "-18:00"):
             self.assertIsNotNone(V.parse_offset(good, "o"))
-        for bad in ("0530", "+5:30", "+14:30", "-12:30", "+05:60", 5.5):
+        for bad in ("0530", "+5:30", "+18:30", "-19:00", "+05:60", 5.5, "z"):
             with self.subTest(bad=bad):
                 with self.assertRaises(InvalidInput):
                     V.parse_offset(bad, "o")
@@ -43,18 +47,17 @@ class ValueTest(unittest.TestCase):
     def test_no_bound_means_no_bound(self):
         self.assertEqual(V.check_number(-1e9, "n", None, None, False), -1e9)
 
-    def test_text_has_no_limit_unless_given(self):
-        self.assertEqual(len(V.check_text("x" * 10_000, "t", None)), 10_000)
-        with self.assertRaises(InvalidInput):
-            V.check_text("abc", "t", 2)
+    def test_text_has_no_length_limit(self):
+        self.assertEqual(len(V.check_text("x" * 10_000, "t")), 10_000)
 
-    def test_extra(self):
-        self.assertEqual(V.check_extra({"a": 1}, 100, 3), '{"a":1}')
-        self.assertEqual(V.check_extra(None, 100, 3), "{}")
-        for bad in ([1], "x", {"a": float("nan")}, {"a": "x" * 200}, {"a": {"b": {"c": {}}}}):
+    def test_json_object(self):
+        self.assertEqual(V.check_json_object({"a": 1}, "j", 100, 3), '{"a":1}')
+        for bad in ([1], "x", None, {"a": float("nan")}, {"a": "x" * 200},
+                    {"a": {"b": {"c": {}}}}):
             with self.subTest(bad=str(bad)[:20]):
-                with self.assertRaises(InvalidInput):
-                    V.check_extra(bad, 100, 3)
+                with self.assertRaises(InvalidInput) as ctx:
+                    V.check_json_object(bad, "j", 100, 3)
+                self.assertEqual(ctx.exception.field, "j")
 
 
 if __name__ == "__main__":
