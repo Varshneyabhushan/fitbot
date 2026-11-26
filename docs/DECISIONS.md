@@ -1,0 +1,164 @@
+# Decisions
+
+Why fitbot is built the way it is. Newest first. Each entry says what was decided, why,
+and what was rejected.
+
+## 2026-11-27: Measures adopted from Health Connect and IEEE 1752.1
+
+**Decided.** The facts half of the domain is a catalogue of measures adopted from
+Android Health Connect: its names, time shapes (point, interval, series), units, valid
+ranges, sleep stage types, exercise types and record origin. Total sleep time and main
+sleep are defined as IEEE 1752.1 defines them. See domain.md.
+
+**Why.** Every model fitbot designed itself encoded its designer's assumptions: first
+WHOOP's shape (a readiness row, a day row, strain), then preferences. Health Connect,
+HealthKit and IEEE 1752.1 agree on one measure per record, with totals computed rather
+than stored, and none has vendor scores. Adopting Health Connect's catalogue means names
+and definitions are checkable, and many wearables already map into it.
+
+**Rejected.** fitbot's own record types (`days`, `readiness` with a score, `sleeps` with
+stage totals, `workouts` with zone minutes); a home-made sport vocabulary.
+
+## 2026-11-27: The core holds facts; judgement is the agent's
+
+**Decided.** The core holds what a measurement is, what makes it valid, and what follows
+from it by definition. It makes no coaching judgement: no thresholds, flags or coaching
+settings. What is hard, short, low or unusual for a person is the agent's call, with the
+person, guided by the skills.
+
+**Why.** Each rule built into the core (readiness bands, short night, hard session,
+illness watch, sleep debt, training load, calibration) encoded an assumption that goes
+stale or restricts someone: a "hard" threshold gets easier as the person gets fitter.
+Each needed settings to undo it, then calibration to tune the settings, then knobs to
+bound the calibration. The agent can ask the person and adapt; the core cannot.
+
+**Rejected.** All of the above, built and then removed; a coaching assessment command
+(`fitbot-coach`); coaching settings in `config/fitbot.toml`.
+
+## 2026-11-27: Skills are the practice half of the domain
+
+**Decided.** The domain has two halves that ship together: the facts, in code, and the
+practice, in skills. Skills give guidance, not thresholds; general knowledge is cited as
+background; anything about the person is learned from them and kept in the overlay.
+
+**Why.** How a coach reads the facts is domain knowledge too, but it is judgement, so it
+belongs where the agent applies it with the person, not in code that enforces it.
+
+## 2026-11-27: A source's original records are kept verbatim
+
+**Decided.** Each source's original records are stored as they arrived, linked to the
+measures made from them.
+
+**Why.** Vendor scores and summaries (WHOOP's recovery, strain, sleep performance, zone
+times, its absolute skin temperature) are in no standard. Keeping the originals loses
+nothing and keeps them out of the model; the agent can still read them.
+
+**Rejected.** Vendor values in each measure's `extra`, which has no home for a vendor
+record that maps to no measure.
+
+## 2026-11-27: fitbot does not estimate sleep stages
+
+**Decided.** A sleep session takes stage intervals, or the source's reported time per
+stage when it has no intervals (WHOOP). fitbot does not derive stages itself, from heart
+rate or otherwise.
+
+**Why.** Staging is an estimation model whose accuracy is disputed, not a fact by
+definition. It joins the core only if the agent shows it is needed.
+
+## 2026-11-27: The only settings are the data service's limits
+
+**Decided.** `config/fitbot.toml` holds the data service's limits, as a typed section;
+the overlay cannot change them.
+
+**Why.** With no judgement in the core, nothing else is a setting. Facts about the
+person are the agent's to learn.
+
+**Rejected.** A generic settings registry with string keys; settings for coaching
+thresholds.
+
+## 2026-11-27: Domain in the middle
+
+**Decided.** `domain/` is pure and imports nothing outside itself. Around it:
+`use_cases/`, `persistence/`, `integrations/`, `adapters/`, `apps/`. A test enforces it.
+
+**Why.** The domain should be the first thing a reader finds. A first cut called storage
+bookkeeping "domain", which made the code say "this bot stores data".
+
+**Rejected.** `db` as a package name (now `persistence`); a separate service tier.
+
+## 2026-11-27: The agent learns from interfaces, not the source
+
+**Decided.** The agent learns what data exists and how facts are defined from
+`describe`, the views and the skills. Skills tell it not to read fitbot's code.
+
+**Why.** Behaviour inferred from code ties the agent to internals that change between
+releases.
+
+## 2026-11-27: Take whatever a source gives
+
+**Decided.** Every measured field is optional unless a record makes no sense without it.
+A missing value narrows what can be said; it never blocks the rest. Missing is not false.
+
+**Why.** Requiring the full set one vendor provides shuts out other devices. A test once
+found a source's sleeps silently dropped because a missing nap flag was read as "not a
+main sleep".
+
+## 2026-11-27: Relational schema; no generic entries table
+
+**Decided.** Health data lives in typed tables, one per measure (see domain.md). A new
+measure gets a real table through a migration. `extra` is a JSON sidecar for source-specific details of a
+record, and core logic never depends on it. Data the agent invents for itself goes in
+its own SQLite database in the overlay.
+
+**Why.** A generic table of kind, value and JSON is a document store built inside SQL:
+no types, no constraints, awkward joins, and it collects everything nobody modelled. The
+agent keeps full freedom in its own database, where it owns the schema, and can still
+join against the core data with a read-only `ATTACH`.
+
+**Rejected.** An `entries` table with `define_kind`, and a `define_field` registry for
+`extra` keys. `describe` lists the `extra` keys in use, so the registry was not needed.
+
+## 2026-11-27: One named operation per capability
+
+**Decided.** The ingest service offers `record_<measure>`, `delete_<measure>`,
+`register_source`, `report_sync`, `adopt_source` and `describe`, each its own use case.
+Operations whose rules are identical across measures may share one class, with one
+instance per measure.
+
+**Why.** Each operation has its own input, errors and rules, and can change on its own.
+A single `upsert(kind)` entry point dispatching on a name hides that.
+
+## 2026-11-27: Use-case architecture, adapted to SQL
+
+**Decided.** Keep: named use cases as the capabilities, thin adapters, a composition
+root per process, one config module, an import test for the tiers. Drop: repository
+interfaces and in-memory fakes, and the separate service tier.
+
+**Why.** The database is SQLite by design. Hiding SQL behind interfaces would lose SQL's
+power and double the code, and tests are fast against a real SQLite file.
+
+## 2026-11-27: Reads go straight to the database, read-only
+
+**Decided.** The agent and tools read the database file read-only, with any SQL. Writes
+go only through the ingest service.
+
+**Why.** The agent is also an analyst: joins across tables and sources, `json_extract`
+on `extra`, and its own database attached alongside are worth more than funnelling
+reads through fixed queries. A read-only connection cannot break any rule.
+
+## 2026-11-27: Rollback journal, not WAL
+
+**Decided.** The database runs in `journal_mode=DELETE`.
+
+**Why.** In WAL mode a reader must be able to create the `-shm` file, which a read-only
+reader without write access to the folder cannot do. One writer (the ingest service)
+with short transactions makes WAL's extra concurrency unnecessary.
+
+## 2026-11-27: The caller is who the OS says
+
+**Decided.** The ingest service identifies the caller from the socket (`SO_PEERCRED` on
+Linux, `getpeereid` elsewhere), never from the request. A source's rows are written only
+by the identity that registered it, or root.
+
+**Why.** It makes ownership a fact the agent cannot forge, and it attributes every
+write in `ingest_log` to a real OS user.

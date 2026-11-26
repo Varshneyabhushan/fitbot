@@ -72,15 +72,58 @@ dist/
     SOUL.md             generic persona template, no names
     config.yaml         minimal starter config: external_dirs, plugin, display, gateway
     cron/jobs.json      check-in jobs, arrive paused
-  skills/               core skills, loaded through skills.external_dirs
-  bin/                  core tools: health-query, health-ingest, nutrition and readiness
-  lib/                  helper library for integrations: ingest client, OAuth, sync state
-  plugin/               the fitbot plugin: the always-on coaching rules
-  data/                 schema, migrations, views, the ingest service, backups, README.md
-  integrations/whoop/   sync, webhook and sign-in service, run as fitbot_whoop when enabled
+  config/fitbot.toml    the data service's limits
+  skills/               the practice half of the domain, loaded through skills.external_dirs
+  bin/                  core tools: health-ingest
+  lib/fitbot/           the Python code (see "Code structure"), including the WHOOP
+                        integration: its mapping, and next its sync, webhook and sign-in
+                        service, run as fitbot_whoop when enabled
+  plugin/               the fitbot plugin, if the always-on part of the practice needs one
+  data/                 migrations (schema and views), README.md
   system/               systemd units, the history timer, the fitbot command
   tests/
 ```
+
+## Code structure
+
+The domain is in the middle and does no I/O; everything else is arranged around it.
+
+```text
+lib/fitbot/
+  domain/                 the facts half of the domain (see domain.md); pure
+    record                what every record shares: time, origin, extra, validation
+    activity/ body/       the measures, grouped as Health Connect groups them, each
+    sleep/ vitals/        with its fields, units, valid ranges and facts by definition
+    sources               who may write which data
+  use_cases/ingest/       the data service's write operations
+  persistence/            SQLite: connecting, migrations, writes
+  integrations/           outside systems: the ingest client, WHOOP
+  adapters/               the ingest socket, the health-ingest CLI
+  apps/                   composition roots, one per process
+  config.py               the environment and the settings file
+skills/                   the practice half of the domain
+```
+
+It borrows the useful parts of use-case architecture: every capability is a named use
+case, adapters only translate a protocol into a use-case call, and each process has one
+composition root. It drops the parts that fight an SQL-centred system: no repository
+interfaces or in-memory fakes (tests use a real SQLite file), and no separate service
+tier.
+
+`tests/test_architecture.py` checks from the imports that the domain imports nothing
+outside itself and does no I/O, that each layer imports only what it may, and that use
+cases never import each other.
+
+The agent is an adapter too. It can do exactly what the use cases allow, through the
+same socket as every integration, and has no back channel for writing. Reads are the
+one deliberate exception: see Reads.
+
+## The domain
+
+[domain.md](domain.md) is the design: the facts (the measures, adopted from Health
+Connect and IEEE 1752.1, and the facts that follow from them by definition) and the
+practice (skills). The core makes no coaching judgement: what is hard, short, low or
+unusual for a person is the agent's call, with the person, guided by the skills.
 
 ## The data service
 
@@ -98,28 +141,32 @@ only process that opens the database for writing.
 
 ### Operations
 
-The service exposes no SQL. Its operations are:
+The service exposes no SQL. Each operation is one use case:
 
 | Operation | Does |
 |---|---|
-| `register_source` | claims a source name (e.g. `googlefit`) for the caller's uid |
-| `upsert` | inserts or updates records of one kind for a source the caller owns, keyed by `(source, source_id)` |
-| `delete` | deletes records of a source the caller owns |
-| `define_field` | documents an `extra` key: name, type, unit, description |
-| `define_kind` | adds a new kind of entry for data no core table fits |
-| `describe` | returns the core tables, kinds and defined fields |
+| `register_source` | claims a source name (e.g. `googlefit`) for the caller's uid; a no-op if the caller already owns it |
+| `record_<measure>` | inserts or updates records of one measure for a source the caller owns, keyed by `(source, source_id)`, so retries are safe; one bad record rejects the whole request |
+| `record_source_records` | keeps a source's original records verbatim, so vendor data is never lost |
+| `delete_<measure>` | deletes records of one measure by `source_id`, from a source the caller owns |
+| `report_sync` | an integration reports how its last sync went; the visibility job reads it |
+| `adopt_source` | hands a source to another identity; root only, used when an integration is promoted |
+| `describe` | the live operations, tables and fields, views, sources, the `extra` keys in use, and limits |
+
+`<measure>` is one of the measures in [domain.md](domain.md).
 
 ### How the schema stays safe while `extra` stays open
 
 - **Only migrations change the schema.** They ship in `dist/data/migrations`, are
   root-owned, and are run by the service at start. No request can run DDL.
-- **Core columns are validated.** Each kind has a JSON Schema: types, units, ranges,
-  required fields. An unknown top-level field is rejected with a pointer to `extra`.
-- **`extra` is free-form.** It must be a JSON object, within size and depth limits, and
-  is stored in a column with `CHECK (json_valid(extra))`. Anything an integration or the
-  agent wants to keep goes there. Readers use `json_extract`.
-- **Defined fields are documented, not enforced.** `define_field` makes a key
-  discoverable to other skills. Defining one never changes the schema.
+- **Fields are validated.** Each measure declares its fields with types, units, ranges
+  and required fields, as [domain.md](domain.md) sets out. An unknown field is rejected
+  with a pointer to `extra`.
+- **`extra` is a sidecar for source-specific details** of a record (WHOOP's
+  `score_state`, Google Fit's own sleep score). It must be a JSON object within size and
+  depth limits, stored in a column with `CHECK (json_valid(extra) AND json_type(extra) =
+  'object')`. Readers use `json_extract`. Core logic never depends on it. `describe`
+  lists the keys in use per table and source, so no registry is needed.
 - **A source owns its rows.** Only the uid that registered `whoop` can write or delete
   `whoop` rows, so the agent cannot damage shipped integrations' data.
 - **Everything is logged.** An `ingest_log` table records who wrote what and when.
@@ -128,36 +175,34 @@ The service exposes no SQL. Its operations are:
 
 ### Tables
 
-Core kinds, independent of the source:
+One table per measure in [domain.md](domain.md), plus `source_records`, which keeps each
+source's original records verbatim, linked to the measures made from them.
 
-- `sleeps`, `recoveries`, `workouts`, `daily_strain`, `body_measurements`
-- later: `meals`, `sets`
-
-Every row has `source`, `source_id`, the core columns, `extra`, `written_by` and
+Every row has its time, its origin (`source`, `source_id`, device, recording method),
+`local_date` (derived from its time and offset), its own fields, `extra`, `written_by` and
 `written_at`.
 
-For data no core kind fits (mood, meditation, a new device's metric), the `entries`
-table holds `kind`, `source`, `source_id`, `time`, `value`, `unit` and `extra`. The agent
-creates new kinds with `define_kind`, without any schema change.
-
-A kind or `extra` key that proves itself is promoted to a core column in a later
-release, by a migration that copies the data across.
+This is a relational schema, not a document store: a new concept gets a real table,
+through a migration in a release. Data the agent invents for itself (a mood log, an
+experiment) goes in **its own SQLite database in the overlay**, where it owns the schema
+and can join against the core data with a read-only `ATTACH`. A table or `extra` key
+that proves itself is promoted into core by a migration that copies the data across.
 
 ### Reads
 
 Only writes go through the socket. The agent reads the database file directly,
-read-only (`fitbot_read`), through `health-query` or `sqlite3 -readonly`, so every SQL
+read-only (`fitbot_read`), with `sqlite3 -readonly` or any SQLite client, so every SQL
 feature stays available:
 
-- joins across kinds (sleep with recovery on the same day) and across sources
+- joins across tables (sleep with readiness on the same day) and across sources
 - `json_extract` on `extra`, in `WHERE` and `JOIN` clauses too
 - joins with the agent's own database: `ATTACH 'file:…/health.db?mode=ro' AS h`
 
-Core ships views for the common joins, such as a `daily` view of recovery, sleep and
-strain per day, so skills don't repeat the same SQL.
+Core ships views for the facts that follow by definition (total sleep time, totals over
+a day), so every reader computes them the same way.
 
-A trial must confirm that read-only readers work with the journal mode we choose: in
-WAL mode a reader also needs the `-shm` file.
+The database uses SQLite's rollback journal, not WAL: in WAL mode a read-only reader
+would need to create the `-shm` file. The current deployment already runs this way.
 
 ### Same rules for core
 
@@ -174,8 +219,8 @@ Each reader gets its own document, and none of them copies the schema:
 
 | For | What | Holds |
 |---|---|---|
-| the agent | the core skill `health-data` | when to read and when to write, example queries including joins, `extra` naming, adding a source or a kind |
-| the agent, exact facts | `health-ingest describe`, `--help` | the live tables, kinds and defined fields, read from the database itself |
+| the agent | the core skill `health-data` | when to read and when to write, example queries including joins, `extra` conventions, adding a source, keeping its own database |
+| the agent, exact facts | `health-ingest describe`, `--help` | the live operations, tables, fields and `extra` keys, read from the database itself |
 | humans | `dist/data/README.md` | how the service works, how to operate and restore it |
 
 ### Backups
@@ -194,7 +239,7 @@ default: the user configures them through a hook.
 ### The interface is a contract
 
 The agent's own scripts and overrides depend on `health-ingest`'s operations and JSON
-format, `health-query`'s output, and the table and column names. Changing any of them is
+format, the views, and the table and column names. Changing any of them is
 a versioned change, with a release of overlap before anything is removed. This is about
 compatibility, not network exposure: the ingest socket is a local Unix socket guarded by
 file permissions.
@@ -295,8 +340,8 @@ This is the main way the agent extends itself. Core gives it two things so that 
 new integration is reliable rather than improvised:
 
 - **The core skill `add-integration`**, which teaches the pattern: register a source,
-  map the data into the core kinds, put anything else in `extra` or a new kind, write
-  the sync script, schedule it as a cron job.
+  map the data into the measures, keep the source's original records, write the sync
+  script, schedule it as a cron job.
 - **A read-only helper library in `/opt/fitbot/lib`**: the ingest client, OAuth sign-in
   and token refresh, sync state (where the last sync stopped), backfill and retries. The
   agent imports it, so a new integration is a short script that is mostly field mapping,
@@ -329,7 +374,7 @@ damage what was shipped.
 | change its persona, name, voice, how it addresses the user | `SOUL.md`, memory |
 | change any setting, turn anything off | `config.yaml` |
 | add integrations | a script and a cron job in the overlay, writing through `health-ingest` as a new source |
-| add data fields and new kinds of data | `extra`, `define_field`, `define_kind` |
+| add source-specific fields, and new kinds of data | `extra` on core records; its own database in the overlay for anything new |
 | keep its own data in any shape | its own database in the overlay |
 | replace a core calculation | an override skill that calls its own script instead of the core tool |
 | write its own plugins | in the profile's `plugins/`, enabled in its `config.yaml` |
@@ -360,24 +405,23 @@ damage what was shipped.
 - **Runtime failures:** a script-only cron job (no model call) messages the user when a
   job failed, a source has gone stale, ingest rejected records, or a backup failed.
 - **Bad coaching:** a weekly message lists what changed in the overlay that week, so a
-  change in behaviour can be traced to its cause. Releases run `dist/tests`: calculation
-  cases and skill scenarios.
+  change in behaviour can be traced to its cause. Releases run `dist/tests`, including
+  skill scenarios.
 
 ## Milestones
 
-1. **Data and WHOOP.**
-   - `dist/data`: the source-independent schema with migrations and views, the ingest
-     service, backups, and `health-query` rewritten on the new tables, with tests.
-   - The `health-data` core skill and `dist/data/README.md`.
-   - `dist/integrations/whoop`: today's sync and webhook, writing through ingest and
-     running as `fitbot_whoop`, with its sign-in service, the account check, and
-     `fitbot integration enable | disable | auth`.
-   - `install.sh`: the users, folders and units for these pieces only.
-   - Trial on an existing deployment, next to its live pipeline: a copy of the current data migrated
-     across, and `health-query` compared with today's output.
-2. **Core skills and tools**, written from today's `SOUL.md`, cron prompts and scripts,
+1. **The core.** Committed in stages, each reviewed:
+   - the record: time, origin, extra and validation;
+   - the measures, by group, with their facts by definition;
+   - the data service: sources, persistence, write operations, socket, `health-ingest`;
+   - WHOOP: its mapping into the measures and its original records, and the importer for
+     an old database.
+2. **WHOOP's sync and sign-in**, `install.sh`, the `health-data` skill and
+   `dist/data/README.md`, and a trial on a copy of an existing deployment's data.
+3. **Skills**: the practice half of the domain, written from what a coach does (and from
+   the first agent's prompts and scripts, for what it was asked, not for its numbers),
    with personal details removed.
-3. **Plugin, profile seeds and cron jobs**, and the trials of the Hermes behaviour we
+4. **Plugin, profile seeds and cron jobs**, and the trials of the Hermes behaviour we
    depend on:
    - a root-owned `external_dirs` skill cannot be patched, and a profile skill of the
      same name overrides it;
@@ -386,8 +430,8 @@ damage what was shipped.
    - with `SOUL.md` left out of `distribution_owned`, `hermes profile update` keeps the
      user's `SOUL.md`;
    - Hermes accepts a minimal `config.yaml`.
-4. **Overlay history and the visibility jobs.**
-5. **Migration.** Install next to the existing agent, move the data and `USER.md`,
+5. **Overlay history and the visibility jobs.**
+6. **Migration.** Install next to the existing agent, move the data and `USER.md`,
    compare, switch the gateway. The old profile stays until the owner removes it.
 
 Each milestone ends with tests passing and a commit reviewed by the owner.
@@ -400,7 +444,6 @@ Each milestone ends with tests passing and a commit reviewed by the owner.
 | `config.yaml` is kept on update, so new default keys never reach existing installs | core depends on few keys, with fixed paths; `--upgrade` prints what differs from the new default |
 | A change to the core interface breaks the agent's own scripts and overrides | the interface is a versioned contract, with a release of overlap before removal |
 | The always-on plugin section conflicts with what the user set in `SOUL.md` | write the section as defaults the user's persona and memory may override; keep it under 4,000 characters, with details in skills |
-| Read-only readers fail in WAL mode | trial in milestone 1; fall back to a journal mode that works, or reads through the service |
 | The overlay history holds personal data (memories) | it stays on the machine, root-owned, never pushed; secrets excluded |
 | Bundled Hermes skills unrelated to fitness clutter the profile | the starter config opts out of bundled skills |
 
