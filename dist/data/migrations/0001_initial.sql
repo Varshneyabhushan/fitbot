@@ -47,7 +47,7 @@ CREATE TABLE source_records (
 CREATE TABLE steps (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     start_time                  TEXT NOT NULL,
     start_offset                TEXT,
     start_local                 TEXT,
@@ -73,7 +73,7 @@ CREATE INDEX idx_steps_time ON steps(start_time DESC);
 CREATE TABLE distance (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     start_time                  TEXT NOT NULL,
     start_offset                TEXT,
     start_local                 TEXT,
@@ -99,7 +99,7 @@ CREATE INDEX idx_distance_time ON distance(start_time DESC);
 CREATE TABLE total_calories_burned (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     start_time                  TEXT NOT NULL,
     start_offset                TEXT,
     start_local                 TEXT,
@@ -125,7 +125,7 @@ CREATE INDEX idx_total_calories_burned_time ON total_calories_burned(start_time 
 CREATE TABLE exercise_session (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     start_time                  TEXT NOT NULL,
     start_offset                TEXT,
     start_local                 TEXT,
@@ -151,7 +151,7 @@ CREATE INDEX idx_exercise_session_time ON exercise_session(start_time DESC);
 CREATE TABLE weight (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     time                        TEXT NOT NULL,
     time_offset                 TEXT,
     time_local                  TEXT,
@@ -173,7 +173,7 @@ CREATE INDEX idx_weight_time ON weight(time DESC);
 CREATE TABLE height (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     time                        TEXT NOT NULL,
     time_offset                 TEXT,
     time_local                  TEXT,
@@ -195,7 +195,7 @@ CREATE INDEX idx_height_time ON height(time DESC);
 CREATE TABLE sleep_session (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     start_time                  TEXT NOT NULL,
     start_offset                TEXT,
     start_local                 TEXT,
@@ -240,7 +240,7 @@ CREATE INDEX idx_sleep_session_stages_record ON sleep_session_stages(record_id);
 CREATE TABLE resting_heart_rate (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     time                        TEXT NOT NULL,
     time_offset                 TEXT,
     time_local                  TEXT,
@@ -262,7 +262,7 @@ CREATE INDEX idx_resting_heart_rate_time ON resting_heart_rate(time DESC);
 CREATE TABLE heart_rate_variability_rmssd (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     time                        TEXT NOT NULL,
     time_offset                 TEXT,
     time_local                  TEXT,
@@ -284,7 +284,7 @@ CREATE INDEX idx_heart_rate_variability_rmssd_time ON heart_rate_variability_rms
 CREATE TABLE oxygen_saturation (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     time                        TEXT NOT NULL,
     time_offset                 TEXT,
     time_local                  TEXT,
@@ -306,7 +306,7 @@ CREATE INDEX idx_oxygen_saturation_time ON oxygen_saturation(time DESC);
 CREATE TABLE respiratory_rate (
     id                          INTEGER PRIMARY KEY,
     source                      TEXT NOT NULL REFERENCES sources(name),
-    source_id                   TEXT NOT NULL,
+    source_id                   TEXT,
     time                        TEXT NOT NULL,
     time_offset                 TEXT,
     time_local                  TEXT,

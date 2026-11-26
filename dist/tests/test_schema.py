@@ -24,6 +24,21 @@ class SchemaTest(unittest.TestCase):
             with self.subTest(measure=m.name):
                 self.assertEqual(set(self.columns(m.name)), {"id", *record_columns(m)})
 
+    def test_column_types_follow_the_field_kinds(self):
+        sql_type = {"number": "REAL", "integer": "INTEGER", "boolean": "INTEGER",
+                    "text": "TEXT", "choice": "TEXT"}
+        for m in MEASURES.values():
+            declared = {r[1]: r[2] for r in self.db.conn.execute(f"PRAGMA table_info({m.name})")}
+            for f in m.stored_fields:
+                with self.subTest(column=f"{m.name}.{f.name}"):
+                    self.assertEqual(declared[f.name], sql_type[f.kind])
+            for p in m.parts:
+                declared = {r[1]: r[2] for r in self.db.conn.execute(
+                    f"PRAGMA table_info({m.name}_{p.name})")}
+                for f in p.fields:
+                    with self.subTest(column=f"{m.name}_{p.name}.{f.name}"):
+                        self.assertEqual(declared[f.name], sql_type[f.kind])
+
     def test_every_part_has_its_table(self):
         for m in MEASURES.values():
             for p in m.parts:

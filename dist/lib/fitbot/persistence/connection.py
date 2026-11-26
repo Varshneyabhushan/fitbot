@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from fitbot.errors import Busy
 from fitbot.utils.values import now
 
 _MIGRATION_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
@@ -15,7 +16,8 @@ _MIGRATION_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 def connect(db_path: Path) -> sqlite3.Connection:
     """The writer's connection. Only the ingest service opens one."""
-    conn = sqlite3.connect(str(db_path), isolation_level=None, check_same_thread=False)
+    # One thread: the service handles one request at a time on this connection.
+    conn = sqlite3.connect(str(db_path), isolation_level=None)
     conn.row_factory = sqlite3.Row
     # Rollback journal, not WAL: readers open the file read-only and could not create
     # the -shm file WAL needs.
@@ -35,13 +37,29 @@ def connect_read_only(db_path: Path) -> sqlite3.Connection:
 
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    conn.execute("BEGIN IMMEDIATE")
+    """One transaction: committed if the block succeeds, rolled back otherwise. If the
+    database stays locked (a long read holds it), nothing is written and Busy is raised,
+    so the caller can retry; the connection is never left inside a transaction."""
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as exc:
+        raise _busy(exc) from exc
     try:
         yield conn
-    except BaseException:
-        conn.execute("ROLLBACK")
+        conn.execute("COMMIT")
+    except BaseException as exc:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        if isinstance(exc, sqlite3.OperationalError):
+            raise _busy(exc) from exc
         raise
-    conn.execute("COMMIT")
+
+
+def _busy(exc: sqlite3.OperationalError) -> Exception:
+    text = str(exc).lower()
+    if "locked" in text or "busy" in text:
+        return Busy("the database is busy; nothing was written, retry the request")
+    return exc
 
 
 def migrate(conn: sqlite3.Connection, migrations_dir: Path) -> list[str]:

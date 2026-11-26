@@ -8,6 +8,7 @@ import unittest
 import support_db
 from support_db import AGENT, ROOT, WHOOP
 
+from fitbot.apps.data_service import build_refresh_facts
 from fitbot.errors import FitbotError
 from fitbot.persistence.connection import connect_read_only
 
@@ -67,7 +68,8 @@ class RecordTest(IngestTest):
 
     def test_a_record_and_its_facts_are_stored(self):
         result = self.db.call(WHOOP, "record_sleep_session", source="whoop", records=[SLEEP])
-        self.assertEqual((result["inserted"], result["source_ids"]), (1, ["s1"]))
+        self.assertEqual(result["inserted"], 1)
+        self.assertEqual(result["ids"], [self.row("SELECT id FROM sleep_session")[0]])
         row = self.row("SELECT * FROM sleep_session")
         self.assertEqual((row["duration_ms"], row["total_sleep_ms"], row["unclassified_ms"]),
                          (8 * H, int(7.5 * H), 0))
@@ -88,14 +90,31 @@ class RecordTest(IngestTest):
         self.assertEqual(self.row("SELECT COUNT(*) FROM sleep_session_stages")[0], 1)
         self.assertEqual(self.row("SELECT total_sleep_ms FROM sleep_session")[0], 4 * H)
 
-    def test_a_record_without_an_id_is_given_one(self):
-        result = self.db.call(WHOOP, "record_weight", source="whoop",
-                              records=[{"time": "2026-11-26T01:00:00Z", "weight": 72.4}])
-        assigned = result["source_ids"][0]
-        self.assertEqual(len(assigned), 32)
-        self.db.call(WHOOP, "record_weight", source="whoop",
-                     records=[{"source_id": assigned, "time": "2026-11-26T01:00:00Z", "weight": 72.0}])
-        self.assertEqual(self.row("SELECT COUNT(*), MAX(weight) FROM weight")[:], (1, 72.0))
+    def test_a_record_without_a_source_id_keeps_none_and_can_be_deleted_by_its_id(self):
+        weighing = {"time": "2026-11-26T01:00:00Z", "weight": 72.4}
+        first = self.db.call(WHOOP, "record_weight", source="whoop", records=[weighing])
+        self.db.call(WHOOP, "record_weight", source="whoop", records=[weighing])
+        self.assertEqual(self.row("SELECT COUNT(*), MAX(source_id) FROM weight")[:], (2, None))
+        self.assertEqual(self.db.call(WHOOP, "delete_weight", source="whoop",
+                                      ids=first["ids"])["deleted"], 1)
+        self.assertEqual(self.error(AGENT, "delete_weight", source="whoop", ids=[1],
+                                    source_ids=["a"]).code, "not_owner")
+        self.assertEqual(self.error(WHOOP, "delete_weight", source="whoop", ids=[1],
+                                    source_ids=["a"]).code, "invalid")
+
+    def test_a_long_read_makes_a_write_busy_never_stuck(self):
+        self.db.conn.execute("PRAGMA busy_timeout=50")
+        reader = connect_read_only(self.db.path)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM sources").fetchone()  # holds the read lock
+        weighing = {"time": "2026-11-26T01:00:00Z", "weight": 72}
+        self.assertEqual(self.error(WHOOP, "record_weight", source="whoop",
+                                    records=[weighing]).code, "busy")
+        self.assertFalse(self.db.conn.in_transaction)
+        reader.execute("COMMIT")
+        reader.close()
+        self.assertEqual(self.db.call(WHOOP, "record_weight", source="whoop",
+                                      records=[weighing])["inserted"], 1)
 
     def test_one_bad_record_rejects_the_whole_request(self):
         error = self.error(WHOOP, "record_weight", source="whoop", records=[
@@ -155,6 +174,16 @@ class OriginalsTest(IngestTest):
         stored = json.loads(self.row("SELECT body FROM source_records")[0])
         self.assertEqual((stored["score"]["recovery_score"], stored["v"]), (61.0, 2))
 
+    def test_an_original_can_be_deleted_when_the_source_deletes_it(self):
+        self.db.call(WHOOP, "record_originals", source="whoop", originals=[
+            {"kind": "workout", "source_id": "w1", "body": {}},
+            {"kind": "sleep", "source_id": "w1", "body": {}}])
+        self.assertEqual(self.db.call(WHOOP, "delete_originals", source="whoop",
+                                      kind="workout", source_ids=["w1"])["deleted"], 1)
+        self.assertEqual(self.row("SELECT kind FROM source_records")[0], "sleep")
+        self.assertEqual(self.error(AGENT, "delete_originals", source="whoop", kind="sleep",
+                                    source_ids=["w1"]).code, "not_owner")
+
     def test_an_original_needs_its_kind_id_and_body(self):
         for bad in ({"kind": "x", "source_id": "1"}, {"kind": "", "source_id": "1", "body": {}},
                     {"kind": "x", "source_id": "1", "body": [1]}):
@@ -179,6 +208,21 @@ class DescribeTest(IngestTest):
         self.assertIn("record_sleep_session", described["ops"])
         sleep = next(m for m in described["measures"] if m["name"] == "sleep_session")
         self.assertIn("total_sleep_ms", [f["name"] for f in sleep["facts"]])
+        self.assertNotIn("original_id", exercise["text_values"])
+        self.assertIn("original_kind", exercise["text_values"])
+
+
+class RefreshFactsTest(IngestTest):
+    def test_stored_facts_follow_the_current_definition(self):
+        self.db.call(WHOOP, "register_source", source="whoop")
+        self.db.call(WHOOP, "record_sleep_session", source="whoop", records=[SLEEP])
+        refresh = build_refresh_facts(self.db.conn)
+        self.assertEqual(refresh.execute(ROOT, {})["changed"], {})
+        # As if an older release had stored a different value.
+        self.db.conn.execute("UPDATE sleep_session SET total_sleep_ms = 1, duration_ms = 2")
+        self.assertEqual(refresh.execute(ROOT, {})["changed"], {"sleep_session": 1})
+        self.assertEqual(self.row("SELECT total_sleep_ms, duration_ms FROM sleep_session")[:],
+                         (int(7.5 * H), 8 * H))
 
 
 class ReadOnlyTest(IngestTest):

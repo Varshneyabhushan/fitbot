@@ -98,7 +98,7 @@ request. Reads are read-only SQL, so the agent can analyse freely and cannot bre
 rule.
 
 **14. Encapsulation: the agent uses interfaces, not the source.**
-The agent learns what data exists and how facts are defined from `describe`, the views
+The agent learns what data exists and how facts are defined from `describe`, the tables
 and the skills, never by reading fitbot's code, which may change between releases.
 
 ## Process

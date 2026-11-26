@@ -9,7 +9,9 @@
   belongs to is a reader's choice, not a fact.
 - **Origin.** ``source_id`` is the source's own id for the record (Health Connect's client
   record id); a record that has one is updated when sent again. It is optional, as in
-  Health Connect. ``device_type``, ``device_manufacturer`` and ``device_model`` describe
+  Health Connect, and never invented: a record without one is only ever inserted, so a
+  retry adds it twice. Every stored record also has fitbot's own ``id`` (Health Connect's
+  record id), which is returned when it is written and can delete it. ``device_type``, ``device_manufacturer`` and ``device_model`` describe
   the device, and ``recording_method`` how the data was recorded (Health Connect's
   metadata), each in the source's own words: no core fact depends on them, so no list is
   imposed. ``original_kind`` and ``original_id`` name the source's original record this
@@ -49,6 +51,9 @@ ORIGIN_FIELDS = (
     Field("original_kind", "text", "the kind of the source's original record it was made from"),
     Field("original_id", "text", "the source's id for that original record"),
 )
+# Text fields that identify a record rather than name something: describe does not list
+# their values, which would be one per record.
+IDENTIFIER_FIELDS = ("original_id",)
 DURATION = Field("duration_ms", "integer", "start to end", unit="ms")
 
 Row = dict[str, Any]
@@ -97,6 +102,8 @@ class Measure:
             raise ValueError(f"{self.name}: say what its rules require")
         if bool(self.fact_fields) != (self.facts is not None):
             raise ValueError(f"{self.name}: declare the facts it computes, and compute them")
+        if any(p.within_record for p in self.parts) and self.shape != INTERVAL:
+            raise ValueError(f"{self.name}: parts within the record need an interval record")
 
     @property
     def stored_fields(self) -> tuple[Field, ...]:
@@ -104,8 +111,6 @@ class Measure:
         own, and the facts that follow from it."""
         facts = ((DURATION,) if self.shape == INTERVAL else ()) + self.fact_fields
         return ORIGIN_FIELDS + self.fields + facts
-        if any(p.within_record for p in self.parts) and self.shape != INTERVAL:
-            raise ValueError(f"{self.name}: parts within the record need an interval record")
 
     def describe(self) -> dict[str, Any]:
         out = {"name": self.name, "group": self.group, "doc": self.doc, "shape": self.shape,
@@ -212,8 +217,18 @@ def check_record(measure: Measure, record: Any, extra_max_bytes: int,
     parts = {p.name: _check_parts(p, record.get(p.name, []), row) for p in measure.parts}
     if measure.rules is not None:
         measure.rules(row, parts)
-    if measure.shape == INTERVAL:
-        row["duration_ms"] = V.duration_ms(row["start_time"], row["end_time"])
-    if measure.facts is not None:
-        row.update(measure.facts(row, parts))
+    row.update(facts_of(measure, row, parts))
     return CheckedRecord(row, parts)
+
+
+def facts_of(measure: Measure, row: Row, parts: Parts) -> Row:
+    """The facts that follow from a record by definition: its duration if it is an
+    interval, and the measure's own. Computed when a record is written, and again over
+    stored records when the data service starts, so a changed definition never leaves old
+    and new rows disagreeing."""
+    facts: Row = {}
+    if measure.shape == INTERVAL:
+        facts["duration_ms"] = V.duration_ms(row["start_time"], row["end_time"])
+    if measure.facts is not None:
+        facts.update(measure.facts(row, parts))
+    return facts

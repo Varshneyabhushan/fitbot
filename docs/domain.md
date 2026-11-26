@@ -97,9 +97,12 @@ together are no longer than the session.
 
 ## Facts that follow by definition
 
-These follow from the measures; each has a source. A reader computes them from the
-measures rather than trusting a separately stored total. What is not known stays not
-known: a stage the source did not report is missing, not zero.
+These follow from the measures; each has a source. fitbot computes them from a record
+when it is written and stores them with it (`duration_ms`, `total_sleep_ms`,
+`unclassified_ms`), so every reader gets the same value from plain SQL; a source's own
+total is never stored in their place. The data service recomputes them when it starts,
+so a release that changes a definition updates old records too. What is not known stays
+not known: a stage the source did not report is missing, not zero.
 
 | Fact | Definition | From |
 |---|---|---|
@@ -130,7 +133,7 @@ Skills are the practice half of the domain. They ship in the build and the agent
 edit them; it can add its own, or override one, in the overlay. A skill:
 
 - reads only stable interfaces: the measures and facts above, through read-only SQL
-  views and `describe`, never fitbot's code;
+  tables and `describe`, never fitbot's code;
 - gives guidance, not thresholds: general knowledge (adults are advised at least seven
   hours of sleep) is background the agent can cite, not a rule to apply;
 - learns about the person from the person: what to ask, what to observe, and to keep

@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from fitbot.config import IngestLimits
-from fitbot.domain.record import Measure
+from fitbot.domain.record import IDENTIFIER_FIELDS, Measure
 from fitbot.domain.sources import Caller
 from fitbot.persistence import originals, records, sources
 
@@ -31,7 +31,8 @@ class Describe:
     def execute(self, caller: Caller, request: dict[str, Any]) -> dict[str, Any]:
         out = []
         for m in self.measures:
-            text_fields = [f.name for f in m.stored_fields if f.kind == "text"]
+            text_fields = [f.name for f in m.stored_fields
+                           if f.kind == "text" and f.name not in IDENTIFIER_FIELDS]
             out.append({**m.describe(), "records": records.count(self.conn, m),
                         "text_values": {name: records.text_values(self.conn, m, name)
                                         for name in text_fields},

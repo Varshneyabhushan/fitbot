@@ -37,6 +37,11 @@ def session(**overrides):
 
 
 class TimeTest(unittest.TestCase):
+    def test_parts_within_a_record_need_an_interval_record(self):
+        with self.assertRaises(ValueError):
+            Measure("x", "g", "d", POINT, (), adopted_from="a",
+                    parts=(Part("p", "d", POINT, (), within_record=True),))
+
     def test_a_point_has_a_time_and_its_local_time(self):
         row = check(READING, {"source_id": 7, "time": "2026-11-26T01:10:00Z",
                               "time_offset": "+05:30", "value": 3}).row

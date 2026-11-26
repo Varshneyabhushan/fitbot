@@ -79,7 +79,7 @@ dist/
                         integration: its mapping, and next its sync, webhook and sign-in
                         service, run as fitbot_whoop when enabled
   plugin/               the fitbot plugin, if the always-on part of the practice needs one
-  data/                 migrations (schema and views), README.md
+  data/                 migrations (the schema), README.md
   system/               systemd units, the history timer, the fitbot command
   tests/
 ```
@@ -146,12 +146,16 @@ The service exposes no SQL. Each operation is one use case:
 | Operation | Does |
 |---|---|
 | `register_source` | claims a source name (e.g. `googlefit`) for the caller's uid; a no-op if the caller already owns it |
-| `record_<measure>` | inserts or updates records of one measure for a source the caller owns, keyed by `(source, source_id)`, so retries are safe; one bad record rejects the whole request |
-| `record_source_records` | keeps a source's original records verbatim, so vendor data is never lost |
-| `delete_<measure>` | deletes records of one measure by `source_id`, from a source the caller owns |
+| `record_<measure>` | inserts or updates records of one measure for a source the caller owns, keyed by `(source, source_id)`, so a retry is safe when the source gives its ids; returns each record's fitbot `id`; one bad record rejects the whole request |
+| `record_originals` | keeps a source's original records verbatim, by kind and the source's id, so vendor data is never lost |
+| `delete_<measure>` | deletes records of one measure by `source_id` or by fitbot `id`, from a source the caller owns |
+| `delete_originals` | deletes original records of one kind by the source's ids, when the source deletes them |
 | `report_sync` | an integration reports how its last sync went; the visibility job reads it |
 | `adopt_source` | hands a source to another identity; root only, used when an integration is promoted |
-| `describe` | the live operations, tables and fields, views, sources, the `extra` keys in use, and limits |
+| `describe` | the live operations, tables and fields, the facts stored with each record, the kinds of originals, sources, the names in use for text fields, the `extra` keys in use, and limits |
+
+When it starts, the service also recomputes the stored facts from their current
+definitions (DECISIONS.md, 2026-11-27).
 
 `<measure>` is one of the measures in [domain.md](domain.md).
 
@@ -178,9 +182,10 @@ The service exposes no SQL. Each operation is one use case:
 One table per measure in [domain.md](domain.md), plus `source_records`, which keeps each
 source's original records verbatim, linked to the measures made from them.
 
-Every row has its time, its origin (`source`, `source_id`, device, recording method),
-`local_date` (derived from its time and offset), its own fields, `extra`, `written_by` and
-`written_at`.
+Every row has fitbot's `id`, its times (each with its UTC offset and the local time that
+implies, when the source gives the offset), its origin (`source`, `source_id`, device,
+recording method, the original it was made from), its own fields, the facts that follow
+from it, `extra`, `written_by` and `written_at`.
 
 This is a relational schema, not a document store: a new concept gets a real table,
 through a migration in a release. Data the agent invents for itself (a mood log, an
@@ -198,8 +203,8 @@ feature stays available:
 - `json_extract` on `extra`, in `WHERE` and `JOIN` clauses too
 - joins with the agent's own database: `ATTACH 'file:…/health.db?mode=ro' AS h`
 
-Core ships views for the facts that follow by definition (total sleep time, totals over
-a day), so every reader computes them the same way.
+The facts that follow by definition (a duration, total sleep time) are columns of the
+record, computed by the domain, so every reader gets the same value.
 
 The database uses SQLite's rollback journal, not WAL: in WAL mode a read-only reader
 would need to create the `-shm` file. The current deployment already runs this way.
@@ -239,7 +244,7 @@ default: the user configures them through a hook.
 ### The interface is a contract
 
 The agent's own scripts and overrides depend on `health-ingest`'s operations and JSON
-format, the views, and the table and column names. Changing any of them is
+format, and the table and column names. Changing any of them is
 a versioned change, with a release of overlap before anything is removed. This is about
 compatibility, not network exposure: the ingest socket is a local Unix socket guarded by
 file permissions.

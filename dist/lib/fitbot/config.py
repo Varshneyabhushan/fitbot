@@ -36,16 +36,18 @@ def paths() -> Paths:
     )
 
 
-def _limit(meaning: str, low: int, high: int) -> Any:
-    return field(metadata={"meaning": meaning, "low": low, "high": high})
+def _limit(low: int, high: int) -> Any:
+    return field(metadata={"low": low, "high": high})
 
 
 @dataclass(frozen=True)
 class IngestLimits:
-    max_records_per_request: int = _limit("records one request may carry", 1, 1_000_000)
-    max_request_bytes: int = _limit("largest single request, bytes", 65_536, 1 << 31)
-    max_json_bytes: int = _limit("largest JSON object, bytes", 256, 1 << 28)
-    max_json_depth: int = _limit("deepest nesting of a JSON object", 1, 256)
+    """What each limit means is in config/fitbot.toml; the bounds only refuse nonsense."""
+
+    max_records_per_request: int = _limit(1, 1_000_000)
+    max_request_bytes: int = _limit(65_536, 1 << 31)
+    max_json_bytes: int = _limit(256, 1 << 28)
+    max_json_depth: int = _limit(1, 256)
 
 
 def ingest_limits(raw: dict[str, Any]) -> IngestLimits:

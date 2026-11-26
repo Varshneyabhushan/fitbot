@@ -22,6 +22,11 @@ def upsert(conn: sqlite3.Connection, source: str, kind: str, source_id: str, bod
     return False
 
 
+def delete(conn: sqlite3.Connection, source: str, kind: str, source_ids: list[str]) -> int:
+    sql = "DELETE FROM source_records WHERE source = ? AND kind = ? AND source_id = ?"
+    return sum(conn.execute(sql, (source, kind, sid)).rowcount for sid in source_ids)
+
+
 def kinds(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT source, kind, COUNT(*) AS records FROM source_records"

@@ -6,7 +6,9 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from fitbot.domain.record import POINT, CheckedRecord, Measure, Part
+from collections.abc import Iterator
+
+from fitbot.domain.record import POINT, CheckedRecord, Measure, Part, Parts, Row
 
 
 def _time_columns(shape: str, with_offsets: bool) -> list[str]:
@@ -27,13 +29,14 @@ def part_columns(part: Part) -> list[str]:
 
 
 def upsert(conn: sqlite3.Connection, measure: Measure, source: str, record: CheckedRecord,
-           written_by: str, written_at: str) -> bool:
-    """Insert, or replace the record with the same (source, source_id) and its parts.
-    Returns True if it was new."""
+           written_by: str, written_at: str) -> tuple[int, bool]:
+    """Insert, or replace the record with the same (source, source_id) and its parts; a
+    record without a source_id is always inserted. Returns its id and whether it was new."""
     row = {**record.row, "source": source, "written_by": written_by, "written_at": written_at}
     columns = record_columns(measure)
-    existing = conn.execute(f"SELECT id FROM {measure.name} WHERE source = ? AND source_id = ?",
-                            (source, row["source_id"])).fetchone()
+    existing = None if row["source_id"] is None else conn.execute(
+        f"SELECT id FROM {measure.name} WHERE source = ? AND source_id = ?",
+        (source, row["source_id"])).fetchone()
     if existing is None:
         cur = conn.execute(
             f"INSERT INTO {measure.name} ({', '.join(columns)})"
@@ -51,17 +54,34 @@ def upsert(conn: sqlite3.Connection, measure: Measure, source: str, record: Chec
             values = [record_id] + [_stored(item[c]) for c in cols[1:]]
             conn.execute(f"INSERT INTO {table} ({', '.join(cols)})"
                          f" VALUES ({', '.join('?' for _ in cols)})", values)
-    return existing is None
+    return record_id, existing is None
 
 
 def _stored(value: Any) -> Any:
     return int(value) if isinstance(value, bool) else value
 
 
-def delete(conn: sqlite3.Connection, measure: Measure, source: str, source_ids: list[str]) -> int:
-    """Delete records, and their parts with them."""
-    sql = f"DELETE FROM {measure.name} WHERE source = ? AND source_id = ?"
-    return sum(conn.execute(sql, (source, sid)).rowcount for sid in source_ids)
+def delete(conn: sqlite3.Connection, measure: Measure, source: str, key: str,
+           values: list[Any]) -> int:
+    """Delete a source's records by ``source_id`` or by ``id``, and their parts with them."""
+    assert key in ("source_id", "id")
+    sql = f"DELETE FROM {measure.name} WHERE source = ? AND {key} = ?"
+    return sum(conn.execute(sql, (source, v)).rowcount for v in values)
+
+
+def stored(conn: sqlite3.Connection, measure: Measure) -> Iterator[tuple[int, Row, Parts]]:
+    """Every stored record of a measure, with its parts."""
+    for r in conn.execute(f"SELECT * FROM {measure.name}").fetchall():
+        parts = {p.name: [dict(x) for x in conn.execute(
+            f"SELECT * FROM {measure.name}_{p.name} WHERE record_id = ? ORDER BY id", (r["id"],))]
+            for p in measure.parts}
+        yield r["id"], dict(r), parts
+
+
+def set_columns(conn: sqlite3.Connection, measure: Measure, record_id: int, values: Row) -> None:
+    """Set some of a record's columns; the names come from the measure's definition."""
+    conn.execute(f"UPDATE {measure.name} SET {', '.join(f'{c} = ?' for c in values)}"
+                 " WHERE id = ?", [_stored(v) for v in values.values()] + [record_id])
 
 
 def count(conn: sqlite3.Connection, measure: Measure) -> int:

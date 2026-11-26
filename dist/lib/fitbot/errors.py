@@ -26,6 +26,12 @@ class FitbotError(Exception):
         return out
 
 
+class Busy(FitbotError):
+    """The database was busy and nothing was written; the same request can be retried."""
+
+    code = "busy"
+
+
 class InvalidInput(FitbotError):
     """A request, a record or one of its values is not what the operation accepts."""
 

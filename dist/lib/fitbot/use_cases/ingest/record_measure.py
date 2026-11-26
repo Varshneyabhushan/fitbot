@@ -5,15 +5,14 @@ root makes one instance per measure, so each has its own operation (record_steps
 record_sleep_session, ...).
 
 A record with a ``source_id`` replaces the one with the same id, with its parts, so a
-source can resend or re-sync safely. A record without one is given a new id, returned in
-order, so the caller can update it later. One invalid record rejects the whole request,
-so a batch is never half written.
+source can resend or re-sync safely. A record without one is inserted; a retry would add
+it again. Each record's fitbot ``id`` is returned in order, so the caller can delete it
+later. One invalid record rejects the whole request, so a batch is never half written.
 """
 
 from __future__ import annotations
 
 import sqlite3
-import uuid
 from typing import Any
 
 from fitbot.config import IngestLimits
@@ -50,14 +49,13 @@ class RecordMeasure:
                 except InvalidInput as exc:
                     raise InvalidInput(f"record {index}: {exc.message}", exc.field,
                                        record=index) from exc
-                if one.row["source_id"] is None:
-                    one.row["source_id"] = uuid.uuid4().hex
                 checked.append(one)
             written_at = now()
-            new = sum(records.upsert(self.conn, self.measure, source.name, one, caller.user,
-                                     written_at) for one in checked)
+            written = [records.upsert(self.conn, self.measure, source.name, one, caller.user,
+                                      written_at) for one in checked]
+            new = sum(1 for _, is_new in written if is_new)
             result = {"source": source.name, "inserted": new, "updated": len(checked) - new,
-                      "source_ids": [one.row["source_id"] for one in checked]}
+                      "ids": [record_id for record_id, _ in written]}
             return Outcome(result, measure=self.measure.name, source=source.name,
                            count=len(checked), detail={"inserted": new})
 

@@ -3,11 +3,38 @@
 Why fitbot is built the way it is. Newest first. Each entry says what was decided, why,
 and what was rejected.
 
+## 2026-11-27: Facts are stored with the record, and refreshed at start
+
+**Decided.** The facts that follow from a record by definition (an interval's duration, a
+sleep's total sleep time and unclassified time) are computed by the domain when the
+record is written and stored in its row. The data service recomputes them over every
+stored record when it starts, writing only those that changed.
+
+**Why.** Readers use plain SQL, so the value must be in the database; and there must be
+one definition, the domain's. Refreshing at start means a release that changes a
+definition updates old rows too, so no trend mixes two definitions, and no one has to
+remember to bump a version.
+
+**Rejected.** SQL views: the definition would exist twice, in Python and in SQL, and
+could drift. Stored facts without a refresh: old and new rows would silently disagree
+after a change.
+
+## 2026-11-27: A record's ids, as in Health Connect
+
+**Decided.** Every stored record has fitbot's own `id` (Health Connect's record id),
+returned when it is written. `source_id` is the source's own id (Health Connect's client
+record id): optional, and never invented. A record with one is replaced when sent again;
+a record without one is only inserted, and can be deleted by its `id`.
+
+**Why.** An invented `source_id` could not be told from the vendor's, and readers joining
+it back to the vendor would get nonsense. Retries are safe only when the source sends
+its ids; `describe` and the skills say so.
+
 ## 2026-11-27: Measures adopted from Health Connect and IEEE 1752.1
 
 **Decided.** The facts half of the domain is a catalogue of measures adopted from
 Android Health Connect: its names, time shapes (point, interval, series), units, valid
-ranges, sleep stage types, exercise types and record origin. Total sleep time and main
+ranges, sleep stage types and record origin. Total sleep time and main
 sleep are defined as IEEE 1752.1 defines them. See domain.md.
 
 **Why.** Every model fitbot designed itself encoded its designer's assumptions: first
@@ -89,7 +116,7 @@ bookkeeping "domain", which made the code say "this bot stores data".
 ## 2026-11-27: The agent learns from interfaces, not the source
 
 **Decided.** The agent learns what data exists and how facts are defined from
-`describe`, the views and the skills. Skills tell it not to read fitbot's code.
+`describe`, the tables and the skills. Skills tell it not to read fitbot's code.
 
 **Why.** Behaviour inferred from code ties the agent to internals that change between
 releases.
