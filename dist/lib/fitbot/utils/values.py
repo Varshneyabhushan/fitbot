@@ -41,6 +41,12 @@ def format_time(value: dt.datetime) -> str:
     return utc.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def duration_ms(start: str, end: str) -> int:
+    """Milliseconds from one stored time to another."""
+    delta = parse_time(end, "end_time") - parse_time(start, "start_time")
+    return round(delta.total_seconds() * 1000)
+
+
 def now() -> str:
     return format_time(dt.datetime.now(dt.timezone.utc))
 

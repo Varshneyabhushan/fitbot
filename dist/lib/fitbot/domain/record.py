@@ -12,11 +12,16 @@
   Health Connect. ``device_type``, ``device_manufacturer`` and ``device_model`` describe
   the device, and ``recording_method`` how the data was recorded (Health Connect's
   metadata), each in the source's own words: no core fact depends on them, so no list is
-  imposed. The source itself is the writer's registered source, not part of the record.
+  imposed. ``original_kind`` and ``original_id`` name the source's original record this
+  one was made from (kept verbatim, docs/domain.md Decisions 3). The source itself is the
+  writer's registered source, not part of the record.
 - **Parts.** Some measures carry a list of parts that belong to the record, such as a
   sleep session's stages. A part is a point or an interval (Health Connect's "series" is
   an interval record whose parts are points). As in Health Connect, a part has its own
   times but no offsets: the record's offsets apply to it.
+- **Facts by definition.** Every interval record has its ``duration_ms``, start to end. A
+  measure may define more (a sleep session's total sleep time); they are computed from the
+  record here, once, so every reader gets the same value.
 - **extra.** Anything else the source sent about this measurement, as a JSON object.
 
 Every measured field is optional unless the measure makes no sense without it; missing
@@ -41,7 +46,13 @@ ORIGIN_FIELDS = (
     Field("device_manufacturer", "text", "the device's manufacturer"),
     Field("device_model", "text", "the device's model"),
     Field("recording_method", "text", "how it was recorded, e.g. automatically or by hand"),
+    Field("original_kind", "text", "the kind of the source's original record it was made from"),
+    Field("original_id", "text", "the source's id for that original record"),
 )
+DURATION = Field("duration_ms", "integer", "start to end", unit="ms")
+
+Row = dict[str, Any]
+Parts = dict[str, list[Row]]
 
 
 @dataclass(frozen=True)
@@ -72,14 +83,27 @@ class Measure:
     parts: tuple[Part, ...] = ()
     # Rules across fields, beyond each field's own: called with the checked row and parts;
     # raises InvalidInput when they break. ``rules_doc`` says what they require.
-    rules: Callable[[dict[str, Any], dict[str, list[dict[str, Any]]]], None] | None = None
+    rules: Callable[[Row, Parts], None] | None = None
     rules_doc: str = ""
+    # Facts that follow from a record by definition, beyond its duration: ``fact_fields``
+    # declares them, ``facts`` computes them from the checked row and parts.
+    fact_fields: tuple[Field, ...] = ()
+    facts: Callable[[Row, Parts], Row] | None = None
 
     def __post_init__(self) -> None:
         if not self.adopted_from.strip():
             raise ValueError(f"{self.name}: say which standard's definition it follows")
         if self.rules is not None and not self.rules_doc.strip():
             raise ValueError(f"{self.name}: say what its rules require")
+        if bool(self.fact_fields) != (self.facts is not None):
+            raise ValueError(f"{self.name}: declare the facts it computes, and compute them")
+
+    @property
+    def stored_fields(self) -> tuple[Field, ...]:
+        """Every field of the stored row besides time and bookkeeping: origin, the measure's
+        own, and the facts that follow from it."""
+        facts = ((DURATION,) if self.shape == INTERVAL else ()) + self.fact_fields
+        return ORIGIN_FIELDS + self.fields + facts
         if any(p.within_record for p in self.parts) and self.shape != INTERVAL:
             raise ValueError(f"{self.name}: parts within the record need an interval record")
 
@@ -87,6 +111,8 @@ class Measure:
         out = {"name": self.name, "group": self.group, "doc": self.doc, "shape": self.shape,
                "adopted_from": self.adopted_from,
                "fields": [f.describe() for f in ORIGIN_FIELDS + self.fields],
+               "facts": [f.describe() for f in self.stored_fields
+                         if f not in ORIGIN_FIELDS + self.fields],
                "parts": [p.describe() for p in self.parts]}
         if self.rules_doc:
             out["rules"] = self.rules_doc
@@ -186,4 +212,8 @@ def check_record(measure: Measure, record: Any, extra_max_bytes: int,
     parts = {p.name: _check_parts(p, record.get(p.name, []), row) for p in measure.parts}
     if measure.rules is not None:
         measure.rules(row, parts)
+    if measure.shape == INTERVAL:
+        row["duration_ms"] = V.duration_ms(row["start_time"], row["end_time"])
+    if measure.facts is not None:
+        row.update(measure.facts(row, parts))
     return CheckedRecord(row, parts)

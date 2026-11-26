@@ -1,8 +1,12 @@
 """The layering rules, checked from the imports in the source.
 
-    errors      nothing
-    utils       errors                  pure helpers with no domain knowledge
-    domain      utils, errors           the health definitions; no I/O
+    errors        nothing
+    utils         errors                  pure helpers with no domain knowledge
+    domain        utils, errors           the health definitions; no I/O
+    config        errors                  the environment and the settings file
+    persistence   domain, utils, errors   SQLite
+    use_cases     domain, persistence, config, utils, errors; flat peers
+    apps          anything: the composition roots
 
 Later layers add their rules here as they arrive.
 """
@@ -18,7 +22,11 @@ ALLOWED = {
     "errors": set(),
     "utils": {"errors"},
     "domain": {"utils", "errors"},
+    "config": {"errors"},
+    "persistence": {"domain", "utils", "errors"},
+    "use_cases": {"domain", "persistence", "config", "utils", "errors"},
 }
+COMPOSITION_ROOTS = {"apps"}
 NO_IO = ("domain", "utils")
 IO_MODULES = {"sqlite3", "socket", "os", "subprocess", "pathlib", "tomllib", "urllib", "io",
               "shutil", "http"}
@@ -51,19 +59,32 @@ def modules():
 
 class ArchitectureTest(unittest.TestCase):
     def test_every_module_is_in_a_known_layer(self):
-        unknown = {layer(parts) for _, parts in modules()} - set(ALLOWED) - {None}
+        unknown = ({layer(parts) for _, parts in modules()} - set(ALLOWED)
+                   - COMPOSITION_ROOTS - {None})
         self.assertEqual(unknown, set())
 
     def test_layers_import_only_what_they_may(self):
         problems = []
         for path, parts in modules():
             own = layer(parts)
-            if own is None:
+            if own is None or own in COMPOSITION_ROOTS:
                 continue
             for target in fitbot_imports(path):
                 other = layer(target[1:])
                 if other is not None and other != own and other not in ALLOWED[own]:
                     problems.append(f"{'/'.join(parts)} imports fitbot.{'.'.join(target[1:])}")
+        self.assertEqual(sorted(set(problems)), [])
+
+    def test_use_cases_are_flat_peers(self):
+        problems = []
+        for path, parts in modules():
+            if parts[0] != "use_cases" or len(parts) < 3 or parts[2] == "__init__":
+                continue
+            for target in fitbot_imports(path):
+                rest = target[1:]
+                if len(rest) >= 3 and rest[0] == "use_cases" and rest[2] != "shared" \
+                        and rest[1:3] != parts[1:3]:
+                    problems.append(f"{'/'.join(parts)} imports {'.'.join(rest)}")
         self.assertEqual(sorted(set(problems)), [])
 
     def test_domain_and_utils_do_no_io(self):

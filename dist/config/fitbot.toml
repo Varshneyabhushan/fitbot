@@ -1,0 +1,14 @@
+# fitbot's build settings: the data service's limits.
+#
+# They keep one request or one record from overwhelming the shared database. The agent
+# cannot change them. There are no coaching settings: the core makes no judgements.
+
+[ingest]
+# Records one request may carry.
+max_records_per_request = 5000
+# The largest single request, bytes: room for a full request of records with large extras.
+max_request_bytes = 67108864
+# The largest JSON object (a record's extra, a source's original record), bytes, and how
+# deeply it may nest.
+max_json_bytes = 1048576
+max_json_depth = 32

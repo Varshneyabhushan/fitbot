@@ -47,13 +47,17 @@ def _reported(stage: str) -> Field:
 
 
 def _ms(start: str, end: str) -> int:
-    delta = V.parse_time(end, "end_time") - V.parse_time(start, "start_time")
-    return int(delta.total_seconds() * 1000)
+    return V.duration_ms(start, end)
 
 
 def session_duration_ms(row: Mapping[str, Any]) -> int:
     """The session's start to end."""
     return _ms(row["start_time"], row["end_time"])
+
+
+def _facts(row: Mapping[str, Any], parts: Mapping[str, Any]) -> dict[str, Any]:
+    times = stage_times(row, parts["stages"])
+    return {"total_sleep_ms": times.total_sleep_ms, "unclassified_ms": times.unclassified_ms}
 
 
 def check_session(row: Mapping[str, Any], parts: Mapping[str, Any]) -> None:
@@ -77,6 +81,12 @@ SLEEP_SESSION = Measure(
     adopted_from="Health Connect SleepSessionRecord; is_main_sleep from IEEE 1752.1 sleep episode",
     rules=check_session,
     rules_doc="the reported_<stage>_ms times together are no longer than the session",
+    fact_fields=(
+        Field("total_sleep_ms", "integer", "IEEE 1752.1 total sleep time: time in the asleep "
+              "stages; missing when sleep is not known", unit="ms"),
+        Field("unclassified_ms", "integer", "time no stage says was asleep or awake", unit="ms"),
+    ),
+    facts=lambda row, parts: _facts(row, parts),
 )
 
 MEASURES = (SLEEP_SESSION,)
