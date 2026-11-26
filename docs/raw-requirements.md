@@ -94,7 +94,11 @@ User-level settings belong in the overlay too:
    the user can add more (e.g. Google Fit) without the developer shipping a new build.
 2. **One shared database.** All integrations, whether shipped or added later, write to
    the same database, so data from different sources can be used together.
-3. **Extensible without schema changes.** The user or the agent can add extra fields
+3. **Independent of any one source.** The data model describes health data, not one
+   vendor's API. A new source maps its data into the same model.
+4. **The schema is protected.** Integrations and the agent write data, but cannot
+   change or damage the schema.
+5. **Extensible without schema changes.** The user or the agent can add extra fields
    (stored as JSON) when an integration has data the data model doesn't cover.
 
 ## Upgrades
