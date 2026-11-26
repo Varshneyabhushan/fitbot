@@ -138,7 +138,11 @@ edit them; it can add its own, or override one, in the overlay. A skill:
   hours of sleep) is background the agent can cite, not a rule to apply;
 - learns about the person from the person: what to ask, what to observe, and to keep
   their answers in the overlay;
-- never diagnoses.
+- never diagnoses;
+- holds only what the model would not do on its own: how fitbot's data is read and
+  what to keep where. General health and coaching knowledge is the model's already;
+  each line of a skill is there because an evaluation showed it changes what the agent
+  does.
 
 ## Decisions
 
