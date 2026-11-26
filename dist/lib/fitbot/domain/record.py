@@ -10,13 +10,13 @@
 - **Origin.** ``source_id`` is the source's own id for the record (Health Connect's client
   record id); a record that has one is updated when sent again. It is optional, as in
   Health Connect. ``device_type``, ``device_manufacturer`` and ``device_model`` describe
-  the device, and ``recording_method`` how the data was recorded, with Health Connect's
-  vocabularies; "unknown" is stored as missing. The source itself is the writer's
-  registered source, not part of the record.
-- **Parts.** Some measures carry a list of parts that belong to the record: a sleep
-  session's stages, a heart-rate record's samples (a "series" in Health Connect: an
-  interval record with point parts), an exercise session's laps. As in Health Connect, a
-  part has its own times but no offsets: the record's offsets apply to it.
+  the device, and ``recording_method`` how the data was recorded (Health Connect's
+  metadata), each in the source's own words: no core fact depends on them, so no list is
+  imposed. The source itself is the writer's registered source, not part of the record.
+- **Parts.** Some measures carry a list of parts that belong to the record, such as a
+  sleep session's stages. A part is a point or an interval (Health Connect's "series" is
+  an interval record whose parts are points). As in Health Connect, a part has its own
+  times but no offsets: the record's offsets apply to it.
 - **extra.** Anything else the source sent about this measurement, as a JSON object.
 
 Every measured field is optional unless the measure makes no sense without it; missing
@@ -25,6 +25,7 @@ is stored as missing.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,23 +36,11 @@ from fitbot.utils.schema import Field, check_fields, reject_unknown
 POINT = "point"
 INTERVAL = "interval"
 
-# Health Connect, Device.TYPE_*. The last seven (from consumer_medical_device) need Health
-# Connect's FEATURE_EXTENDED_DEVICE_TYPES and otherwise read as TYPE_UNKNOWN there.
-DEVICE_TYPES = (
-    "unknown", "watch", "phone", "scale", "ring", "head_mounted", "fitness_band",
-    "chest_strap", "smart_display", "consumer_medical_device", "glasses", "hearable",
-    "fitness_machine", "fitness_equipment", "portable_computer", "meter",
-)
-# Health Connect, Metadata.RECORDING_METHOD_*.
-RECORDING_METHODS = ("unknown", "actively_recorded", "automatically_recorded", "manual_entry")
-
 ORIGIN_FIELDS = (
-    Field("device_type", "choice", "the kind of device that recorded it", choices=DEVICE_TYPES,
-          missing=("unknown",)),
+    Field("device_type", "text", "the kind of device that recorded it, e.g. a band or a ring"),
     Field("device_manufacturer", "text", "the device's manufacturer"),
     Field("device_model", "text", "the device's model"),
-    Field("recording_method", "choice", "how it was recorded", choices=RECORDING_METHODS,
-          missing=("unknown",)),
+    Field("recording_method", "text", "how it was recorded, e.g. automatically or by hand"),
 )
 
 
@@ -81,18 +70,27 @@ class Measure:
     fields: tuple[Field, ...]
     adopted_from: str  # the standard's definition this measure follows, e.g. a record class
     parts: tuple[Part, ...] = ()
+    # Rules across fields, beyond each field's own: called with the checked row and parts;
+    # raises InvalidInput when they break. ``rules_doc`` says what they require.
+    rules: Callable[[dict[str, Any], dict[str, list[dict[str, Any]]]], None] | None = None
+    rules_doc: str = ""
 
     def __post_init__(self) -> None:
         if not self.adopted_from.strip():
             raise ValueError(f"{self.name}: say which standard's definition it follows")
+        if self.rules is not None and not self.rules_doc.strip():
+            raise ValueError(f"{self.name}: say what its rules require")
         if any(p.within_record for p in self.parts) and self.shape != INTERVAL:
             raise ValueError(f"{self.name}: parts within the record need an interval record")
 
     def describe(self) -> dict[str, Any]:
-        return {"name": self.name, "group": self.group, "doc": self.doc, "shape": self.shape,
-                "adopted_from": self.adopted_from,
-                "fields": [f.describe() for f in ORIGIN_FIELDS + self.fields],
-                "parts": [p.describe() for p in self.parts]}
+        out = {"name": self.name, "group": self.group, "doc": self.doc, "shape": self.shape,
+               "adopted_from": self.adopted_from,
+               "fields": [f.describe() for f in ORIGIN_FIELDS + self.fields],
+               "parts": [p.describe() for p in self.parts]}
+        if self.rules_doc:
+            out["rules"] = self.rules_doc
+        return out
 
 
 @dataclass(frozen=True)
@@ -186,4 +184,6 @@ def check_record(measure: Measure, record: Any, extra_max_bytes: int,
     row["extra"] = "{}" if extra is None else V.check_json_object(
         extra, "extra", extra_max_bytes, extra_max_depth)
     parts = {p.name: _check_parts(p, record.get(p.name, []), row) for p in measure.parts}
+    if measure.rules is not None:
+        measure.rules(row, parts)
     return CheckedRecord(row, parts)

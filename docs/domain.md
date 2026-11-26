@@ -24,85 +24,90 @@ enforces.
 fitbot adopts existing definitions rather than inventing them:
 
 - **Android Health Connect** for the measures, their names, their time shape, their units
-  and their valid ranges, the sleep stage types, the exercise types, and how a record
-  says where it came from. It is broad, concrete and already the target many wearables
+  and their valid ranges, the sleep stage types, and how a record says where it came
+  from. It is broad, concrete and already the target many wearables
   map into.
 - **IEEE 1752.1** (the open standard for sleep and physical-activity data) for the
   definition of total sleep time and of a main sleep.
 
 Names are Health Connect's, written in lowercase with underscores (`resting_heart_rate`,
-`exercise_type = strength_training`).
+`heart_rate_variability_millis`).
 
 ## Every record
 
 | Part | Meaning | From |
 |---|---|---|
 | time | a point (`time`) or an interval (`start_time`, `end_time`), in UTC; each of the record's times with its UTC offset when the source gives one, and the local time that implies | Health Connect: instantaneous, interval and series records keep the zone offset of each time; a record's parts have times only |
-| origin | `source` (which integration), `source_id` (the source's own id for the record; optional), `device` (type, manufacturer, model), `recording_method` | Health Connect `Metadata`: data origin, client record id, `Device` (`watch`, `phone`, `scale`, `ring`, `fitness_band`, `chest_strap`, ...), recording method (`actively_recorded`, `automatically_recorded`, `manual_entry`); "unknown" is stored as missing |
+| origin | `source` (which integration), `source_id` (the source's own id for the record; optional), `device` (type, manufacturer, model), `recording_method`, the device and method in the source's own words | Health Connect `Metadata`: data origin, client record id, device, recording method |
 | no date | a record has no calendar date: for an interval, which date it belongs to is a reader's choice | the local times are facts; the date is a choice |
 | extra | anything else the source sent about this measurement | fitbot's sidecar (see Decisions, 3) |
 
 ## The measures
 
 Adopted now: the measures at least one current source provides. Others are added the
-same way, one definition each, when a source provides them.
+same way, one definition each, when a source provides them (Health Connect's
+`active_calories_burned`, `body_fat`, `heart_rate`, `skin_temperature` and
+`body_temperature` are the likely next ones). Field names are Health Connect's, in
+snake_case.
+
+A value outside a measure's valid range is rejected. The range is not loosened for a
+source: the integration leaves such a value out of the measure and keeps it in the
+source's original record.
 
 ### Activity
 
-| Measure | Shape | Value | Unit | Valid range |
+| Measure | Shape | Fields | Unit | Valid range |
 |---|---|---|---|---|
-| `steps` | interval | count | steps | 1 - 1,000,000 |
-| `distance` | interval | distance | m | 0 - 1,000,000 |
-| `active_calories_burned` | interval | energy, excluding basal | kcal | 0 - 1,000,000 |
-| `total_calories_burned` | interval | energy, including basal | kcal | 0 - 1,000,000 |
-| `exercise_session` | interval | `exercise_type`, optional `title`, `notes`, `segments`, `laps`, `rate_of_perceived_exertion` (0-10) | | |
+| `steps` | interval | `count` | steps | 1 - 1,000,000 |
+| `distance` | interval | `distance` | m | 0 - 1,000,000 |
+| `total_calories_burned` | interval | `energy`, activity and basal | kcal | 0 - 1,000,000 |
+| `exercise_session` | interval | `activity_name` | | |
 
-`exercise_type` is one of Health Connect's 61 exercise types (`running`, `strength_training`,
-`weightlifting`, `badminton`, `walking`, `yoga`, ...); a type that does not map is
-`other_workout`, as in Health Connect. A segment has its own type, repetitions, weight
-and set index; a lap has a length.
+`activity_name` is the activity in the source's own words (Open mHealth's physical
+activity names an activity the same way). No list of exercise types is imposed: nothing
+in the core depends on one, and Health Connect's list would turn every sport it lacks
+into "other workout". Health Connect's segments, laps, route, title, notes and perceived
+exertion are added when a source provides them.
 
 ### Body
 
-| Measure | Shape | Value | Unit | Valid range |
+| Measure | Shape | Fields | Unit | Valid range |
 |---|---|---|---|---|
-| `weight` | point | weight | kg | 0 - 1,000 |
-| `height` | point | height | m | 0 - 3 |
-| `body_fat` | point | percentage | % | 0 - 100 |
+| `weight` | point | `weight` | kg | 0 - 1,000 |
+| `height` | point | `height` | m | 0 - 3 |
 
 ### Sleep
 
-| Measure | Shape | Value |
+| Measure | Shape | Fields |
 |---|---|---|
-| `sleep_session` | interval | a list of stages, each an interval within the session, not overlapping |
+| `sleep_session` | interval | `stages`: a list of intervals within the session, not overlapping, each of one stage type; or `reported_<stage>_ms`, the source's time per stage when it has no intervals (Decisions 1); `is_main_sleep` when the source says (IEEE 1752.1) |
 
 Stage types, from Health Connect: `unknown`, `awake`, `sleeping` (asleep, stage not
-known), `out_of_bed`, `light`, `deep`, `rem`, `awake_in_bed`.
+known), `out_of_bed`, `light`, `deep`, `rem`, `awake_in_bed`. The reported stage times
+together are no longer than the session.
 
 ### Vitals
 
-| Measure | Shape | Value | Unit | Valid range |
+| Measure | Shape | Fields | Unit | Valid range |
 |---|---|---|---|---|
-| `heart_rate` | series | samples of (time, beats per minute) | bpm | 1 - 300 |
-| `resting_heart_rate` | point | beats per minute | bpm | 1 - 300 |
-| `heart_rate_variability_rmssd` | point | RMSSD | ms | 1 - 200 |
-| `oxygen_saturation` | point | percentage | % | 0 - 100 |
-| `respiratory_rate` | point | breaths per minute | /min | 0 - 1,000 |
-| `skin_temperature` | interval | deltas (time, change) against an optional baseline, and a measurement location (`finger`, `toe`, `wrist`, `unknown`) | °C | delta -30 - 30; baseline 0 - 100 |
-| `body_temperature` | point | temperature, and a measurement location | °C | 0 - 100 |
+| `resting_heart_rate` | point | `beats_per_minute` | bpm | 1 - 300 |
+| `heart_rate_variability_rmssd` | point | `heart_rate_variability_millis` (RMSSD) | ms | 1 - 200 |
+| `oxygen_saturation` | point | `percentage` | % | 0 - 100 |
+| `respiratory_rate` | point | `rate` | /min | 0 - 1,000 |
 
 ## Facts that follow by definition
 
 These follow from the measures; each has a source. A reader computes them from the
-measures rather than trusting a separately stored total:
+measures rather than trusting a separately stored total. What is not known stays not
+known: a stage the source did not report is missing, not zero.
 
 | Fact | Definition | From |
 |---|---|---|
-| total sleep time | the time in a sleep session's sleep stages (`sleeping`, `light`, `deep`, `rem`): the time after sleep onset less the time awake | IEEE 1752.1 total sleep time |
-| time in bed | a sleep session's start to end | Health Connect session interval |
-| time per stage | the sum of a session's stage intervals of that type | Health Connect stages |
+| session duration | a session's start to end (not time in bed: a session may include time out of bed) | Health Connect session interval |
+| time per stage | the sum of a session's stage intervals of that type, else the source's reported time | Health Connect stages |
+| unclassified time | the part of a session that no stage says was asleep or awake: gaps between stages, `unknown` stages, stages not reported | follows from the above |
+| total sleep time | the time in the asleep stages (`sleeping`, `light`, `deep`, `rem`); given only when sleep is known: an asleep stage is reported, or the stages classify the whole session | IEEE 1752.1 total sleep time |
 | a total over a period | the sum of interval records (steps, distance, calories) inside it | Health Connect aggregation |
-| a session's duration | its start to end | Health Connect session interval |
 
 Nothing else is computed: no main sleep unless the source says so, no "good" or "bad",
 no load, no zones.
@@ -153,6 +158,6 @@ edit them; it can add its own, or override one, in the overlay. A skill:
    performance, heart-rate zone times) there.
 4. **Heart rate.** WHOOP's API has no heart rate over time, only resting heart rate (a
    measure), and averages, maximums and zone times per day and per workout (kept with the
-   original record). A source that sends heart rate over time maps to the `heart_rate`
-   series: one sample per time, and a per-minute average is one sample per minute, with
-   that noted on the record.
+   original record). When a source sends heart rate over time, Health Connect's
+   `heart_rate` series is added for it: one sample per time, and a per-minute average is
+   one sample per minute, with that noted on the record.

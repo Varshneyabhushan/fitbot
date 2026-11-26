@@ -58,11 +58,14 @@ goes in its own database in the overlay, where it owns the schema.
 *Mistake:* an `entries` table with runtime-defined kinds and a field registry: NoSQL
 rebuilt inside SQLite.
 
-**8. Vocabularies are adopted, not invented.**
-Anything compared by name (exercise types, sleep stages, devices) uses the adopted
-standard's list; a source maps its names onto it, and what does not map is the list's
-"other" or "unknown".
-*Mistake:* normalising vendor spellings into a vocabulary of my own.
+**8. A list is coded only when the core depends on it.**
+A vocabulary goes in the code only when a fact the core defines depends on it, and then
+it is adopted, not invented (sleep stage types decide total sleep time). Otherwise the
+record keeps the source's own words (an activity's name, a device's type) and the agent,
+which understands them, does any grouping.
+*Mistakes:* normalising vendor spellings into a vocabulary of my own; then copying Health
+Connect's 61 exercise types into the code, which turned lacrosse into "other workout"
+and would go stale as the list grows.
 
 ## Settings
 

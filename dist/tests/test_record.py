@@ -72,23 +72,14 @@ class TimeTest(unittest.TestCase):
 
 
 class OriginTest(unittest.TestCase):
-    def test_origin_uses_health_connect_vocabularies(self):
+    def test_origin_is_in_the_source_s_own_words(self):
         row = check(READING, {"source_id": "r", "time": "2026-11-26T01:10:00Z", "value": 1,
-                              "device_type": "fitness_band", "device_manufacturer": "Acme",
-                              "recording_method": "automatically_recorded"}).row
+                              "device_type": "wristband", "device_manufacturer": "Acme",
+                              "recording_method": "automatic"}).row
         self.assertEqual((row["device_type"], row["recording_method"]),
-                         ("fitness_band", "automatically_recorded"))
-        with self.assertRaises(InvalidInput) as ctx:
-            check(READING, {"source_id": "r", "time": "2026-11-26T01:10:00Z", "value": 1,
-                            "device_type": "wristband"})
-        self.assertEqual(ctx.exception.field, "device_type")
-
-    def test_unknown_has_one_spelling(self):
-        missing = check(READING, {"time": "2026-11-26T01:10:00Z", "value": 1}).row
-        unknown = check(READING, {"time": "2026-11-26T01:10:00Z", "value": 1,
-                                  "device_type": "unknown", "recording_method": "unknown"}).row
-        self.assertEqual((missing["device_type"], unknown["device_type"],
-                          unknown["recording_method"]), (None, None, None))
+                         ("wristband", "automatic"))
+        self.assertIsNone(check(READING, {"time": "2026-11-26T01:10:00Z", "value": 1})
+                          .row["device_type"])
 
     def test_blank_optional_text_is_missing(self):
         row = check(READING, {"time": "2026-11-26T01:10:00Z", "value": 1, "device_model": " "}).row

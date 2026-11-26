@@ -91,6 +91,12 @@ def check_number(value: Any, field: str, low: float | None, high: float | None,
     return value
 
 
+def check_bool(value: Any, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise InvalidInput("must be true or false", field)
+    return value
+
+
 def check_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise InvalidInput("must be non-empty text", field)
