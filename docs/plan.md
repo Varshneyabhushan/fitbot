@@ -326,13 +326,57 @@ atomically; `offline` is what grants the refresh token. If the refresh token is 
 or expires, the sync fails, the visibility job reports the source as stale, and the user
 reconnects in chat.
 
-**The webhook is optional.** It needs a public HTTPS address, verifies each event with
-an HMAC-SHA256 signature over the timestamp and body using the client secret, and only
-triggers a sync sooner. The timer-driven sync works without it.
+### Syncing WHOOP
 
-The current sync already implements the sign-in and refresh. Moving it into `dist/`
-removes the hard-coded host paths and names, splits sign-in into the socket service, and
-points the sync at the ingest socket instead of the database.
+WHOOP's records change after they are created (in the first deployment's data, sleeps
+and recoveries were rescored up to 30 hours later), its webhooks can be missed, and its
+API can only list records by start time, not by when they changed. So the webhook does
+the precise work, and polling is the safety net.
+
+**One worker, two triggers.** `fitbot-whoop-sync.service` (oneshot, as `fitbot_whoop`)
+is started by the webhook queue (a systemd path unit), at once, and by a timer, hourly.
+systemd never runs two at once, so webhook and polling writes never race.
+
+**The webhook** is optional: it needs a public HTTPS address, which the host's reverse
+proxy gives to a local port. The receiver checks each event's HMAC-SHA256 signature over
+the timestamp and body with the client secret, drops repeats by `trace_id` (kept on disk
+for two hours; WHOOP retries for about one), writes the event to a queue directory and
+replies at once. The worker then fetches only what changed:
+
+| Event | The worker |
+|---|---|
+| `sleep.updated` | fetches the sleep, then its cycle and the cycle's recovery |
+| `recovery.updated` | the id is its sleep's: fetches the sleep, then its cycle's recovery |
+| `workout.updated` | fetches the workout |
+| `*.deleted` | deletes the records made from it and its original; fetches nothing |
+
+**Polling:**
+
+- hourly, only records that started after the newest one held, and the open cycle until
+  it ends (cycles have no webhook);
+- once a day, the last 48 hours again, for webhooks WHOOP missed; a record held in that
+  window that WHOOP no longer returns was deleted there, and is deleted here;
+- without the webhook, the hourly run covers the last 48 hours, so edits still arrive.
+
+The window and the daily schedule are settings of the integration, not of the core.
+
+**Nothing is written twice.** Records are keyed by WHOOP's ids. The worker compares
+each fetched record's `updated_at` with its stored original and writes only what WHOOP
+changed. The body measurement has no time of its own, so it is fetched daily and weight
+or height is written only when the value changes. The profile is fetched only at
+sign-in, for the same-account guard.
+
+**State.** What is already held is read from the originals in the health database,
+read-only, so there is no second copy to drift. Only the event queue and the record of
+seen `trace_id`s live in `/srv/fitbot/whoop/`.
+
+**Limits and visibility.** WHOOP allows 100 requests a minute and 10,000 a day; a
+`429` waits for the time WHOOP gives. Each run ends with `report_sync`, so a failing or
+stale source shows up.
+
+The current deployment's sign-in and token refresh move across as they are. Its
+readers of the old `whoop_*` tables (the agent's check-in scripts, and a service on the
+host) are ported to the new tables at the migration step.
 
 ## Adding integrations
 

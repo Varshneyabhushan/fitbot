@@ -1,0 +1,17 @@
+# The WHOOP integration's settings. Root-owned; the agent cannot change them.
+
+[sync]
+# How far back the daily check looks again, for changes whose webhook was missed and for
+# deletions. WHOOP rescored sleeps up to 30 hours later in the first deployment's data.
+window_hours = 48
+# How often that check runs.
+check_every_hours = 24
+# Whether a webhook is set up. Without one, every hourly run checks the whole window, so
+# changes still arrive.
+webhook = false
+
+[webhook]
+# The receiver listens here; the host's reverse proxy forwards WHOOP's events to it.
+listen_host = "127.0.0.1"
+listen_port = 8766
+path = "/whoop/webhook"

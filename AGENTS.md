@@ -19,6 +19,8 @@ A health-tracking agent built on Hermes Agent.
 - [docs/plan.md](docs/plan.md): how we meet those requirements with Hermes: the four
   pieces (core, data, overlay, history), the OS users, the data service, what the agent
   can and cannot do, milestones and risks. Follow it when building `dist/`.
+- [docs/whoop.md](docs/whoop.md): how each WHOOP record becomes measures, field by field,
+  and what stays in WHOOP's original record.
 - [docs/DECISIONS.md](docs/DECISIONS.md): why things are the way they are, newest first.
   Add an entry when a decision changes the design.
 

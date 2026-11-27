@@ -24,6 +24,8 @@ class Paths:
     migrations: Path
     ingest_socket: Path
     settings: Path  # the build's settings file; root-owned in an install
+    whoop_dir: Path  # the WHOOP integration's keys, tokens and queue
+    whoop_settings: Path
 
 
 def paths() -> Paths:
@@ -33,6 +35,9 @@ def paths() -> Paths:
         migrations=Path(env.get("FITBOT_MIGRATIONS", str(_DIST / "data" / "migrations"))),
         ingest_socket=Path(env.get("FITBOT_INGEST_SOCKET", "/run/fitbot/ingest.sock")),
         settings=Path(env.get("FITBOT_SETTINGS", str(_DIST / "config" / "fitbot.toml"))),
+        whoop_dir=Path(env.get("FITBOT_WHOOP_DIR", "/srv/fitbot/whoop")),
+        whoop_settings=Path(env.get("FITBOT_WHOOP_SETTINGS",
+                                    str(_DIST / "config" / "whoop.toml"))),
     )
 
 
@@ -83,3 +88,35 @@ def read_settings(path: Path) -> dict[str, Any]:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise InvalidInput(f"{path} is not valid TOML: {exc}") from exc
+
+
+@dataclass(frozen=True)
+class WhoopSettings:
+    window_hours: int
+    check_every_hours: int
+    webhook: bool
+    listen_host: str
+    listen_port: int
+    webhook_path: str
+
+
+def whoop_settings(raw: dict[str, Any]) -> WhoopSettings:
+    """The WHOOP integration's settings, checked."""
+    sync, hook = raw.get("sync") or {}, raw.get("webhook") or {}
+
+    def whole(section: dict[str, Any], key: str, low: int, high: int) -> int:
+        value = section.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise InvalidInput(f"{key} must be a whole number from {low} to {high}", key)
+        return value
+
+    if not isinstance(sync.get("webhook"), bool):
+        raise InvalidInput("sync.webhook must be true or false", "sync.webhook")
+    return WhoopSettings(
+        window_hours=whole(sync, "window_hours", 1, 24 * 30),
+        check_every_hours=whole(sync, "check_every_hours", 1, 24 * 7),
+        webhook=sync["webhook"],
+        listen_host=str(hook.get("listen_host", "127.0.0.1")),
+        listen_port=whole(hook, "listen_port", 1, 65535),
+        webhook_path=str(hook.get("path", "/whoop/webhook")),
+    )
