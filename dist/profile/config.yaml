@@ -3,3 +3,8 @@
 skills:
   external_dirs:
     - /opt/fitbot/skills
+# Strength training as tools: programs, workouts and training sessions, written through
+# the data service as the agent's OS user.
+mcp_servers:
+  fitbot:
+    command: /opt/fitbot/bin/fitbot-mcp

@@ -79,7 +79,7 @@ rsync -a --delete --exclude '__pycache__' --exclude 'tests' \
   "$SRC/" "$PREFIX/"
 chown -R root:root "$PREFIX"
 chmod -R go-w "$PREFIX"
-for tool in health-ingest fitbot-watch fitbot-whoop; do
+for tool in health-ingest fitbot-watch fitbot-whoop fitbot-mcp; do
   ln -sfn "$PREFIX/bin/$tool" "/usr/local/bin/$tool"
 done
 
