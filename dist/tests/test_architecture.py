@@ -6,6 +6,8 @@
     config        errors                  the environment and the settings file
     persistence   domain, utils, errors   SQLite
     use_cases     domain, persistence, config, utils, errors; flat peers
+    integrations  domain, config, utils, errors   clients for other systems
+    adapters      domain, integrations, config, utils, errors   protocols; no rules
     apps          anything: the composition roots
 
 Later layers add their rules here as they arrive.
@@ -25,6 +27,8 @@ ALLOWED = {
     "config": {"errors"},
     "persistence": {"domain", "utils", "errors"},
     "use_cases": {"domain", "persistence", "config", "utils", "errors"},
+    "integrations": {"domain", "config", "utils", "errors"},
+    "adapters": {"domain", "integrations", "config", "utils", "errors"},
 }
 COMPOSITION_ROOTS = {"apps"}
 NO_IO = ("domain", "utils")

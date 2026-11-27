@@ -16,8 +16,9 @@ _MIGRATION_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 def connect(db_path: Path) -> sqlite3.Connection:
     """The writer's connection. Only the ingest service opens one."""
-    # One thread: the service handles one request at a time on this connection.
-    conn = sqlite3.connect(str(db_path), isolation_level=None)
+    # Each socket client has its own thread, but the dispatcher's lock lets one request
+    # at a time use this connection, so sharing it across threads is safe.
+    conn = sqlite3.connect(str(db_path), isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     # Rollback journal, not WAL: readers open the file read-only and could not create
     # the -shm file WAL needs.

@@ -1,15 +1,24 @@
-"""The data service's composition root: its use cases over one writer connection.
+"""The data service: owns the health database and serves the ingest socket.
 
-The process that serves them (the ingest socket) is wired in main(), in the next part.
+    python3 -m fitbot.apps.data_service
+
+Run as the data user, under systemd socket activation in an install, or on
+$FITBOT_INGEST_SOCKET otherwise. At start it applies migrations and refreshes the stored
+facts. It reads only the build's settings, which the agent cannot change.
 """
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from typing import Any
 
-from fitbot.config import IngestLimits
+from fitbot import config
+from fitbot.adapters.socket_server import Dispatcher, serve, user_name
+from fitbot.config import IngestLimits, ingest_limits, read_settings
 from fitbot.domain.measures import MEASURES
+from fitbot.domain.sources import Caller
+from fitbot.persistence.connection import connect, migrate
 from fitbot.use_cases.ingest.adopt_source import AdoptSource
 from fitbot.use_cases.ingest.delete_originals import DeleteOriginals
 from fitbot.use_cases.ingest.delete_records import DeleteRecords
@@ -40,3 +49,26 @@ def build_use_cases(conn: sqlite3.Connection, limits: IngestLimits) -> dict[str,
     describe = Describe(conn, MEASURES.values(), [*use_cases, "describe"], limits)
     use_cases[describe.op] = describe
     return use_cases
+
+
+def main() -> None:
+    paths = config.paths()
+    limits = ingest_limits(read_settings(paths.settings))
+    conn = connect(paths.db)
+    for name in migrate(conn, paths.migrations):
+        print(f"applied migration {name}", flush=True)
+    me = Caller(os.getuid(), user_name(os.getuid()))
+    changed = build_refresh_facts(conn).execute(me, {})["changed"]
+    if changed:
+        print(f"refreshed stored facts: {changed}", flush=True)
+    dispatcher = Dispatcher(build_use_cases(conn, limits), limits.max_request_bytes)
+    server = serve(dispatcher, paths.ingest_socket)
+    print(f"ingest service ready: {paths.db}", flush=True)
+    try:
+        server.serve_forever()
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()

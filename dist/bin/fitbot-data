@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""The data service: owns the health database and serves the ingest socket."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from fitbot.apps.data_service import main  # noqa: E402
+
+main()

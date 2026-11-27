@@ -209,6 +209,7 @@ class DescribeTest(IngestTest):
         sleep = next(m for m in described["measures"] if m["name"] == "sleep_session")
         self.assertIn("total_sleep_ms", [f["name"] for f in sleep["facts"]])
         self.assertNotIn("original_id", exercise["text_values"])
+        self.assertIn("never read from a timestamp", exercise["times"]["start_offset"])
         self.assertIn("original_kind", exercise["text_values"])
 
 

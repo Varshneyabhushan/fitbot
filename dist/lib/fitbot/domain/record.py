@@ -77,6 +77,15 @@ class Part:
                 "fields": [f.describe() for f in self.fields]}
 
 
+_OFFSET_DOC = ("the UTC offset where it happened, e.g. +05:30 or Z; the local time is "
+               "stored only from this field, never read from a timestamp's own suffix")
+_TIMES_DOC = {
+    POINT: {"time": "when, ISO 8601 (required)", "time_offset": _OFFSET_DOC},
+    INTERVAL: {"start_time": "when it started, ISO 8601 (required)", "start_offset": _OFFSET_DOC,
+               "end_time": "when it ended, ISO 8601 (required)", "end_offset": _OFFSET_DOC},
+}
+
+
 @dataclass(frozen=True)
 class Measure:
     name: str
@@ -115,6 +124,7 @@ class Measure:
     def describe(self) -> dict[str, Any]:
         out = {"name": self.name, "group": self.group, "doc": self.doc, "shape": self.shape,
                "adopted_from": self.adopted_from,
+               "times": _TIMES_DOC[self.shape],
                "fields": [f.describe() for f in ORIGIN_FIELDS + self.fields],
                "facts": [f.describe() for f in self.stored_fields
                          if f not in ORIGIN_FIELDS + self.fields],

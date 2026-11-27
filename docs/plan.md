@@ -138,6 +138,12 @@ only process that opens the database for writing.
   attributed to an OS identity, not to whatever the request claims.
 - Protocol: one JSON request per line, one JSON reply per line. The client is
   `health-ingest` in `bin/`, which reads JSON on stdin.
+- The agent finds everything at fixed paths (`health-ingest` on its `PATH`, the socket
+  at `/run/fitbot/ingest.sock`, the database at `/srv/fitbot/data/health.db`), so it
+  needs no environment. Hermes gives the agent's shell only allowlisted variables:
+  `FITBOT_DB` and `FITBOT_INGEST_SOCKET` exist for tests and other layouts, and reach
+  the agent only through `terminal.env_passthrough` (from the profile's `.env`) or
+  `terminal.client_env_passthrough` (from the shell that started a CLI session).
 
 ### Operations
 
