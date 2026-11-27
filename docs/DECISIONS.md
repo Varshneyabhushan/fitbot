@@ -3,6 +3,49 @@
 Why fitbot is built the way it is. Newest first. Each entry says what was decided, why,
 and what was rejected.
 
+## 2026-11-28: Strength training is core, named in the training vocabulary
+
+**Decided.** Strength-training programs and what was done in each session are core
+tables in the health database (domain.md, Strength training), written through the data
+service and read with SQL like every other table. They are named in the words of
+strength and conditioning (NSCA and ACSM usage): a `program` holds `workout`s, each a
+list of `prescribed_set`s of an `exercise`; a `training_session` is a list of
+`performed_set`s. The person's own words name programs, workouts and exercises; no list
+of exercises ships. A plan has no versions: a session started from a workout keeps its
+own copy of the workout's prescribed sets, which may be changed for that day, and its
+performed sets, so history never depends on the plan as it is now. An MCP server,
+`fitbot-mcp`, offers the operations and the reads as tools, to the agent and to an MCP
+App.
+
+**Why.** This supersedes, for training data, "data the agent invents for itself goes in
+its own SQLite database in the overlay" (2026-11-27, Relational schema), under which
+plans and "what was in each workout" lived in tables the agent designed. A UI and typed
+tools need a schema the agent cannot redesign. And a set of five at 100 kg is a fact
+about the person, not something the agent invents: it is the same for every coach,
+which is what the core holds (principles, 1).
+
+The shape follows the workout apps (Hevy, Strong, wger): day templates of exercises
+with their planned sets, and logged sessions of the sets done; none of them versions a
+plan. Health Connect's `ExerciseSegment` (repetitions, weight, set index, RPE) has the
+shape of a performed set, and domain.md maps each field to it, but its names
+(`segment`, `weight`) do not say what they mean to someone who trains, so the training
+vocabulary is used instead.
+
+A set's `set_type` is its role (warm-up, working, top, back-off, drop); going to
+failure is an outcome of a performed set (`to_failure`), not a role. `load` is signed,
+so assisted and weighted versions of an exercise lie on one scale (-30 is 30 kg of
+assistance). A prescribed set's targets are ranges (reps, load, RPE, RIR), with AMRAP
+and a percentage of one-repetition maximum, all optional. An exercise done one side at a
+time is `unilateral` (the agent says so from its name, or asks), and each side's set is
+its own, with its `side`, so loads, reps and timers are kept apart per side while the
+exercise keeps one history.
+
+**Rejected.** Health Connect's names for the tables (`exercise_segment`,
+`planned_exercise_step`); the apps' own (`routine`, `template`) and per-exercise join
+tables (`routine_exercise`, `workout_exercise`): sets are flat, each naming its
+exercise and its order, as Health Connect's segments are. Versioned plans. Keeping the
+log in the overlay with a schema the skill suggests.
+
 ## 2026-11-27: Facts are stored with the record, and refreshed at start
 
 **Decided.** The facts that follow from a record by definition (an interval's duration, a

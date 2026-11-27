@@ -4,6 +4,7 @@ import unittest
 
 import support_db
 
+from fitbot.domain import strength_training as st
 from fitbot.domain.measures import MEASURES
 from fitbot.persistence.connection import migrate
 from fitbot.persistence.records import part_columns, record_columns
@@ -50,9 +51,27 @@ class SchemaTest(unittest.TestCase):
         tables = {r[0] for r in self.db.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
         defined = {m.name for m in MEASURES.values()} | {
-            f"{m.name}_{p.name}" for m in MEASURES.values() for p in m.parts}
+            f"{m.name}_{p.name}" for m in MEASURES.values() for p in m.parts} | set(st.TABLES)
         self.assertEqual(tables - defined,
                          {"sources", "ingest_log", "source_records", "schema_migrations"})
+
+    def test_strength_training_tables_have_their_columns(self):
+        for table, columns in st.TABLES.items():
+            with self.subTest(table=table):
+                self.assertEqual(self.columns(table),
+                                 ["id", *columns, "written_by", "written_at"])
+
+    def test_strength_training_column_types_follow_the_field_kinds(self):
+        sql_type = {"number": "REAL", "integer": "INTEGER", "boolean": "INTEGER",
+                    "text": "TEXT", "choice": "TEXT", "date": "TEXT"}
+        fields = {f.name: f for f in st.PROGRAM_FIELDS + st.WORKOUT_FIELDS
+                  + st.PRESCRIBED_SET_FIELDS + st.PERFORMED_SET_FIELDS + st.SESSION_FIELDS}
+        for table in st.TABLES:
+            declared = {r[1]: r[2] for r in self.db.conn.execute(f"PRAGMA table_info({table})")}
+            for name, kind in declared.items():
+                if name in fields:
+                    with self.subTest(column=f"{table}.{name}"):
+                        self.assertEqual(kind, sql_type[fields[name].kind])
 
     def test_migrations_apply_once(self):
         self.assertEqual(migrate(self.db.conn, support_db.MIGRATIONS), [])

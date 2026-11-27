@@ -74,11 +74,12 @@ dist/
     cron/jobs.json      check-in jobs, arrive paused
   config/fitbot.toml    the data service's limits
   skills/               the practice half of the domain, loaded through skills.external_dirs
-  bin/                  core tools: health-ingest
+  bin/                  core tools: health-ingest, fitbot-mcp
   lib/fitbot/           the Python code (see "Code structure"), including the WHOOP
                         integration: its mapping, and next its sync, webhook and sign-in
                         service, run as fitbot_whoop when enabled
   plugin/               the fitbot plugin, if the always-on part of the practice needs one
+  mcp/                  the MCP App's pages, served by fitbot-mcp as ui:// resources
   data/                 migrations (the schema), README.md
   system/               systemd units, the history timer, the fitbot command
   tests/
@@ -94,11 +95,13 @@ lib/fitbot/
     record                what every record shares: time, origin, extra, validation
     activity/ body/       the measures, grouped as Health Connect groups them, each
     sleep/ vitals/        with its fields, units, valid ranges and facts by definition
+    strength_training     programs, workouts, exercises and their sets
     sources               who may write which data
-  use_cases/ingest/       the data service's write operations
-  persistence/            SQLite: connecting, migrations, writes
+  use_cases/ingest/       the data service's write operations for measures and sources
+  use_cases/strength_training/  its write operations for strength training
+  persistence/            SQLite: connecting, migrations, writes, shared read queries
   integrations/           outside systems: the ingest client, WHOOP
-  adapters/               the ingest socket, the health-ingest CLI
+  adapters/               the ingest socket, the health-ingest CLI, the MCP server
   apps/                   composition roots, one per process
   config.py               the environment and the settings file
 skills/                   the practice half of the domain
@@ -160,6 +163,21 @@ The service exposes no SQL. Each operation is one use case:
 | `adopt_source` | hands a source to another identity; root only, used when an integration is promoted |
 | `describe` | the live operations, tables and fields, the facts stored with each record, the kinds of originals, sources, the names in use for text fields, the `extra` keys in use, and limits |
 
+Strength training (domain.md) has operations of its own. Its rows have no source:
+any caller in `fitbot_ingest` may write them, and `ingest_log` records who did.
+
+| Operation | Does |
+|---|---|
+| `create_program`, `update_program`, `delete_program` | a program and its details; deleting one leaves its workouts standing alone |
+| `create_workout`, `update_workout` | a workout with its whole prescription (its prescribed sets), replaced as a whole on update |
+| `delete_workout` | a workout; sessions that followed it keep their sets |
+| `update_exercise` | renames an exercise, says whether it is unilateral, or changes its notes; exercises are created by name when first used |
+| `start_session` | starts a training session now or at a given time, optionally following a workout, whose prescribed sets it copies as its own plan for the day |
+| `log_set`, `update_set`, `delete_set` | one performed set of a session, as it happens |
+| `update_session` | ends a session, changes its plan for the day, or changes its times, notes, RPE, workout or device session |
+| `log_session` | a whole session at once, after the fact |
+| `delete_session` | a session and its sets |
+
 When it starts, the service also recomputes the stored facts from their current
 definitions (DECISIONS.md, 2026-11-27).
 
@@ -186,7 +204,9 @@ definitions (DECISIONS.md, 2026-11-27).
 ### Tables
 
 One table per measure in [domain.md](domain.md), plus `source_records`, which keeps each
-source's original records verbatim, linked to the measures made from them.
+source's original records verbatim, linked to the measures made from them, and the
+strength-training tables (`program`, `workout`, `exercise`, `prescribed_set`,
+`training_session`, `performed_set`), which have no source and no `extra`.
 
 Every row has fitbot's `id`, its times (each with its UTC offset and the local time that
 implies, when the source gives the offset), its origin (`source`, `source_id`, device,
@@ -220,8 +240,9 @@ would need to create the `-shm` file. The current deployment already runs this w
 A skill has no privileges of its own: it is text the agent follows, and every tool it
 calls runs as the agent's OS user. So core skills and core tools write through
 `health-ingest` like everything else, cannot change the schema, and cannot touch
-another source's rows. Data the agent records from conversation (meals, manual
-workouts) uses its own source, `chat`. Core using the same interface as the agent's own
+another source's rows. Measurements the agent records from conversation (a session
+done without the band) use its own source, `chat`; strength training goes in its own
+tables, through its own operations. Core using the same interface as the agent's own
 code keeps that interface honest.
 
 ### How the agent learns to use it
@@ -233,6 +254,26 @@ Each reader gets its own document, and none of them copies the schema:
 | the agent | the core skill `health-data` | when to read and when to write, example queries including joins, `extra` conventions, adding a source, keeping its own database |
 | the agent, exact facts | `health-ingest describe`, `--help` | the live operations, tables, fields and `extra` keys, read from the database itself |
 | humans | `dist/data/README.md` | how the service works, how to operate and restore it |
+
+### The MCP server
+
+`fitbot-mcp` offers the strength-training operations and reads as MCP tools, over
+stdio, standard library only. It is an adapter like the ingest socket's: it writes
+through the socket, so it runs as whoever starts it and is checked as that OS user, and
+it reads with a read-only connection. Hermes starts it for the agent (`mcp_servers` in
+the profile's `config.yaml`); a web UI on the same machine starts its own, as an OS user
+in `fitbot_ingest` and `fitbot_read`.
+
+The tools' input schemas are made from the domain's field definitions, so they cannot
+drift from what the data service accepts. Reads are tools too (`list_programs`,
+`get_program`, `list_sessions`, `get_session`, `exercise_history`), running fixed
+read-only queries the UI and the agent share; the agent can still query anything
+itself.
+
+An MCP App, a page served as a `ui://` resource, lets the person log sets during a
+session while they chat. Hermes does not draw MCP Apps, so the page needs a host that
+does: the web UI, talking to Hermes through its API server and drawing the page beside
+the chat.
 
 ### Backups
 
@@ -430,6 +471,7 @@ damage what was shipped.
 | change any setting, turn anything off | `config.yaml` |
 | add integrations | a script and a cron job in the overlay, writing through `health-ingest` as a new source |
 | add source-specific fields, and new kinds of data | `extra` on core records; its own database in the overlay for anything new |
+| plan and log strength training | the strength-training operations, through `fitbot-mcp` |
 | keep its own data in any shape | its own database in the overlay |
 | replace a core calculation | an override skill that calls its own script instead of the core tool |
 | write its own plugins | in the profile's `plugins/`, enabled in its `config.yaml` |

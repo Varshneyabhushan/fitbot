@@ -95,6 +95,54 @@ together are no longer than the session.
 | `oxygen_saturation` | point | `percentage` | % | 0 - 100 |
 | `respiratory_rate` | point | `rate` | /min | 0 - 1,000 |
 
+### Strength training
+
+What a person plans to train and what they did, set by set. These are not measures:
+the person or the agent writes them, not a device, so they have no source and either
+may edit them, and every write is logged. The names are the training vocabulary (NSCA
+and ACSM usage), so they read the way people who train talk (Decisions, 2026-11-28).
+
+| Table | What | Like |
+|---|---|---|
+| `program` | a training program: `name`, `goal`, `starts_on`, `ends_on` (local dates), `notes` | a program in a workout app |
+| `workout` | a planned day of a program, in the program's rotation by `position` ("Push", "Day A"): `name`, `notes`; a workout may stand alone | Hevy's routine, Strong's template, wger's day |
+| `exercise` | an exercise, in the person's words ("Bench press"), unique ignoring case: `name`, `unilateral` (done one side at a time; unknown until someone says), `notes` | Hevy's exercise template |
+| `prescribed_set` | one planned set of a workout, or of a session's own plan: its `exercise`, `position`, `set_type`, `amrap`, the targets (`repetitions_`, `load_`, `rpe_` and `rir_min` and `_max`, `intensity_pct_1rm`), `duration_ms`, `distance`, `rest_ms`, `superset`, `notes` | Health Connect `PlannedExerciseStep` (a repetitions goal; weight, RPE and AMRAP targets), with ranges as in Hevy and wger |
+| `training_session` | a session actually trained: `start_time`, `end_time` (empty while it is in progress), each with its offset and local time, the `workout` it followed and the device's `exercise_session` it was, if any, `rpe` for the whole session, `notes`; and its own plan, a copy of its workout's prescribed sets made when it starts, which may be changed for that day | Health Connect `ExerciseSessionRecord`; Hevy's and Strong's workout |
+| `performed_set` | one set actually done: its `exercise`, `position`, `set_type`, `repetitions`, `load`, `rpe`, `rir`, `to_failure`, `side`, `duration_ms`, `distance`, `time`, `superset`, `notes` | Health Connect `ExerciseSegment` (an interval of one exercise, with its repetitions), and Hevy's and Strong's set |
+
+Sets are flat, as Health Connect's segments are: each names its exercise and its
+`position` in the workout or session, so the order of exercises is the order of their
+first sets, and a superset is the sets that share a `superset` number. A prescribed set
+of a unilateral exercise is planned per side.
+
+| Field | Meaning | Unit | Valid range | From |
+|---|---|---|---|---|
+| `repetitions` | repetitions done in the set | | 0 - 10,000 | Health Connect segment repetitions |
+| `repetitions_min`, `repetitions_max` | the planned repetitions; equal for an exact count | | 0 - 10,000 | Health Connect repetitions goal; the range from Hevy and wger |
+| `amrap` | as many repetitions as possible: the repetitions are open, and the performed set records them | | | Health Connect AMRAP target |
+| `load` | the external load: what is lifted besides the body (a bar, a dumbbell, a vest), negative for assistance (a band, a counterweight), 0 for bodyweight alone; so assisted and weighted versions of an exercise are one scale | kg | -1,000 - 1,000 | Health Connect weight target; Hevy `weight_kg`; FIT set weight |
+| `load_min`, `load_max` | the planned load; equal for an exact load | kg | -1,000 - 1,000 | as `load` |
+| `intensity_pct_1rm` | the planned load as a percentage of the person's one-repetition maximum, as the plan states it; fitbot does not turn it into kg | % | 0 - 200 | the usual way programs prescribe intensity (NSCA) |
+| `rpe` | rating of perceived exertion: of a set, on the RIR-based scale; of a session, session RPE | | 0 - 10 | Zourdos et al. (2016) for a set; Foster et al. (2001), Borg CR10, for a session; Health Connect's RPE target is 0 - 10 |
+| `rpe_min`, `rpe_max`, `rir_min`, `rir_max` | planned effort, as a range; equal for an exact target | | as `rpe`, `rir` | Health Connect RPE target; wger RIR configs |
+| `rir` | repetitions in reserve | | 0 - 100 | the RIR scale (Zourdos et al., 2016); wger |
+| `to_failure` | whether a performed set was taken to failure: an outcome, not a role | | | Hevy's failure set |
+| `side` | `left` or `right`, for a unilateral exercise: each side's set is its own, with its own load, reps and time; empty for both sides at once | | | Health Connect's left- and right-arm segment types, as a field |
+| `duration_ms` | a timed set (a hold) | ms | 0 - 86,400,000 | Health Connect segment times |
+| `distance` | a set over a distance (a carry) | m | 0 - 1,000,000 | Health Connect distance; Hevy |
+| `rest_ms` | the planned rest after the set | ms | 0 - 86,400,000 | Hevy, wger |
+| `set_type` | the set's role: `warmup`, `working`, `top` (the heaviest set of the day), `backoff` (lighter sets after it), `drop` | | | Hevy's and wger's set types, in the training vocabulary ("working" for their "normal"); intensity techniques (rest-pause, cluster, myo-reps) are kept in notes |
+| `time` | when the set was finished, if known (UTC) | | | a single time, where a Health Connect segment has a start and an end |
+
+Every field is optional except a name, a set's exercise and position, and a session's
+start: a set logged as "five at 100" is a set, and every target of a plan is optional.
+The ranges catch unit mistakes; none is a judgement. Nothing is computed from sets (no
+volume, no estimated maximum, no "hard" set): those are the agent's, until one earns its
+place (principles, 4). `set_type` is coded because the UI, and a reader telling warm-ups
+from working sets, depend on it (principles, 8). A plan has no versions: a session keeps
+the plan it started with, and its performed sets, whatever the workout says later.
+
 ## Facts that follow by definition
 
 These follow from the measures; each has a source. fitbot computes them from a record

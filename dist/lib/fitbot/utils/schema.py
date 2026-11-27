@@ -13,7 +13,7 @@ from typing import Any
 from fitbot.errors import InvalidInput
 from fitbot.utils import values as V
 
-KINDS = ("number", "integer", "boolean", "text", "choice")
+KINDS = ("number", "integer", "boolean", "text", "choice", "date")
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,8 @@ class Field:
             return V.check_bool(value, self.name)
         if self.kind == "text":
             return V.check_text(value, self.name)
+        if self.kind == "date":
+            return V.check_date(value, self.name)
         return V.check_choice(value, self.name, self.choices)
 
     def describe(self) -> dict[str, Any]:

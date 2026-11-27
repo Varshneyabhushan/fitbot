@@ -109,6 +109,16 @@ def check_text(value: Any, field: str) -> str:
     return value
 
 
+def check_date(value: Any, field: str) -> str:
+    """A calendar date, YYYY-MM-DD: a local date, with no time or zone."""
+    if not isinstance(value, str):
+        raise InvalidInput("must be a date, YYYY-MM-DD", field)
+    try:
+        return dt.date.fromisoformat(value.strip()).isoformat()
+    except ValueError as exc:
+        raise InvalidInput(f"not a date (YYYY-MM-DD): {value!r}", field) from exc
+
+
 def check_choice(value: Any, field: str, choices: tuple[str, ...]) -> str:
     if value not in choices:
         raise InvalidInput(f"must be one of: {', '.join(choices)}", field)
