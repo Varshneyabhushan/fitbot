@@ -26,7 +26,7 @@ you read or write.
 
 | | The health database | Your own database |
 |---|---|---|
-| Holds | measurements from their devices and apps: sleep, workout sessions, heart rate, weight | everything else: meals, what was in each workout, plans, goals, how they felt, what you agreed |
+| Holds | measurements from their devices and apps: sleep, workout sessions, heart rate, weight; and their strength training: programs, workouts, training sessions and each set | everything else: meals, goals, how they felt, what you agreed |
 | Schema | fixed by fitbot, adopted from Android Health Connect | yours: you design it |
 | You | read it, read-only | read and write it |
 | Where | `$FITBOT_DB`, by default `/srv/fitbot/data/health.db` | `$HERMES_HOME/fitbot/own.db` (create it on first use) |
@@ -53,12 +53,12 @@ facts stored with each record, sources and their last sync, names in use) and
 A device records that something happened; the person tells you what it was. Keep what
 they tell you:
 
-- **What was in a workout** (exercises, sets, reps, loads, effort, how it felt) goes in a
-  training log, linked to the device's `exercise_session` row by its `id` when there is
-  one. Plans are built on these numbers, so never drop them.
+- **What was in a workout** (exercises, sets, reps, loads, effort) and strength
+  programs: not here. They go in the health database through the fitbot tools (the
+  `strength-training` skill), linked to the device's `exercise_session` by its `id`.
 - **How they feel** (mood, energy, soreness, stress, illness), with the date. Over weeks
   this is how you learn how their data and their days relate.
-- **Meals, goals, plans, supplements, injuries, agreements.**
+- **Meals, goals, other plans, supplements, injuries, agreements.**
 
 Design the tables yourself, so that they can be trusted a year from now:
 

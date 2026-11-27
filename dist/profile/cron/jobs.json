@@ -14,7 +14,7 @@
       "schedule": "*/5 * * * *",
       "monitor_script": "fitbot_watch_workout.py",
       "deliver": "all",
-      "prompt": "Use the health-data skill to read the person's data and your own records, and the training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A workout has just been recorded. If the run context is a \"Monitor Baseline (first run)\", reply exactly [SILENT]. Otherwise send a brief debrief against their plan and their usual, and ask what was in it (exercises, sets, loads, how it felt) if your training log does not have it yet."
+      "prompt": "Use the health-data skill to read the person's data and your own records, and the training, strength-training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A workout has just been recorded. If the run context is a \"Monitor Baseline (first run)\", reply exactly [SILENT]. Otherwise send a brief debrief against their plan and their usual, and if no training session is linked to it yet, ask what was in it (exercises, sets, loads, how it felt) and log it with the strength-training tools, linked to this exercise_session."
     },
     {
       "id": "fitbot-nap",
