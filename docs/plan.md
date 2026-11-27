@@ -270,10 +270,20 @@ drift from what the data service accepts. Reads are tools too (`list_programs`,
 read-only queries the UI and the agent share; the agent can still query anything
 itself.
 
-An MCP App, a page served as a `ui://` resource, lets the person log sets during a
-session while they chat. Hermes does not draw MCP Apps, so the page needs a host that
-does: the web UI, talking to Hermes through its API server and drawing the page beside
-the chat.
+An MCP App lets the person log sets during a session while they chat: `mcp/session.html`,
+served as `ui://fitbot/session` (MCP Apps, SEP-1865, spec 2026-01-26). To a host that
+names the `io.modelcontextprotocol/ui` extension when it connects, `start_session` and
+`get_session` name the page, and the host draws it with the tool's result. The page
+shows the session's own plan as an overview of set chips, and a focus mode that goes
+set by set: Start counts the working time, End logs the set (`log_set`, with its
+`duration_ms` and `time`) and starts the rest, which counts down and then past zero
+until the next Start. A set can be corrected while resting (`update_set`), and Finish
+ends the session (`update_session`). The page keeps nothing of its own: reopened, it
+rebuilds from `get_session`, the rest still running from the last set's end. It makes
+no network calls (the host's sandbox allows none) and takes the host's theme.
+
+Hermes does not draw MCP Apps, so the page needs a host that does: the web UI, talking
+to Hermes through its API server and drawing the page beside the chat.
 
 ### Backups
 

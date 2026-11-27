@@ -7,6 +7,11 @@ adapter both: a function that sends an operation, and one that runs a named quer
 
 Each tool's input schema is made from the domain's field definitions, so it says what
 the data service accepts, with units and ranges, and cannot drift from it.
+
+For a host that draws MCP Apps (the ``io.modelcontextprotocol/ui`` extension, spec
+2026-01-26), ``start_session`` and ``get_session`` name a page, ``ui://fitbot/session``,
+that the host shows beside the chat: the session's sets, to log as they are done. The
+page calls the same tools through the host. Other hosts get the same tools without it.
 """
 
 from __future__ import annotations
@@ -26,6 +31,13 @@ SERVER_NAME = "fitbot"
 SERVER_VERSION = "0.1.0"
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 STRUCTURED_SINCE = "2025-06-18"  # the first version with structuredContent
+
+# MCP Apps (SEP-1865): the extension a host names in initialize, and the page's MIME type.
+UI_EXTENSION = "io.modelcontextprotocol/ui"
+UI_MIME = "text/html;profile=mcp-app"
+SESSION_PAGE = "ui://fitbot/session"
+# The tools whose result the session page shows.
+UI_TOOLS = {"start_session": SESSION_PAGE, "get_session": SESSION_PAGE}
 
 # JSON-RPC error codes, fixed by JSON-RPC 2.0.
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
@@ -197,13 +209,25 @@ class NotFoundError(Exception):
     """A read found nothing by the id or name it was given."""
 
 
+@dataclass(frozen=True)
+class Page:
+    """A page an MCP Apps host shows: its ``ui://`` address and its HTML."""
+
+    uri: str
+    name: str
+    description: str
+    html: str
+
+
 class Server:
     """Answers one JSON-RPC message at a time; notifications get no answer."""
 
-    def __init__(self, send_op: SendOp, run_query: RunQuery):
+    def __init__(self, send_op: SendOp, run_query: RunQuery, pages: Iterable[Page] = ()):
         self.send_op = send_op
         self.run_query = run_query
+        self.pages = {p.uri: p for p in pages}
         self.version = PROTOCOL_VERSIONS[1]
+        self.host_draws_apps = False
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" \
@@ -222,6 +246,17 @@ class Server:
             return _result(mid, {})
         if method == "tools/list":
             return _result(mid, {"tools": [self._describe(t) for t in TOOLS.values()]})
+        if method == "resources/list":
+            return _result(mid, {"resources": [
+                {"uri": p.uri, "name": p.name, "description": p.description,
+                 "mimeType": UI_MIME} for p in self.pages.values()]})
+        if method == "resources/read":
+            page = self.pages.get(params.get("uri"))
+            if page is None:
+                return _error(mid, INVALID_PARAMS, f"no resource {params.get('uri')!r}")
+            return _result(mid, {"contents": [{"uri": page.uri, "mimeType": UI_MIME,
+                                               "text": page.html,
+                                               "_meta": {"ui": {"prefersBorder": False}}}]})
         if method == "tools/call":
             tool = TOOLS.get(params.get("name"))
             if tool is None:
@@ -235,18 +270,28 @@ class Server:
     def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
         asked = params.get("protocolVersion")
         self.version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[1]
+        extensions = (params.get("capabilities") or {}).get("extensions") or {}
+        ui = extensions.get(UI_EXTENSION) if isinstance(extensions, dict) else None
+        self.host_draws_apps = isinstance(ui, dict) and UI_MIME in (ui.get("mimeTypes") or [])
+        capabilities: dict[str, Any] = {"tools": {"listChanged": False}}
+        if self.pages:
+            capabilities["resources"] = {"listChanged": False}
         return {"protocolVersion": self.version,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": capabilities,
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": "Strength training: programs of workouts, each a list of "
                                 "prescribed sets, and training sessions of performed sets. "
                                 "Loads in kg, durations in ms."}
 
     def _describe(self, tool: Tool) -> dict[str, Any]:
-        return {"name": tool.name, "description": tool.description,
-                "inputSchema": tool.input_schema,
-                "annotations": {"readOnlyHint": tool.read_only,
-                                "destructiveHint": tool.name.startswith("delete_")}}
+        out = {"name": tool.name, "description": tool.description,
+               "inputSchema": tool.input_schema,
+               "annotations": {"readOnlyHint": tool.read_only,
+                               "destructiveHint": tool.name.startswith("delete_")}}
+        page = UI_TOOLS.get(tool.name)
+        if self.host_draws_apps and page in self.pages:
+            out["_meta"] = {"ui": {"resourceUri": page}}
+        return out
 
     def _call(self, tool: Tool, arguments: dict[str, Any]) -> dict[str, Any]:
         try:

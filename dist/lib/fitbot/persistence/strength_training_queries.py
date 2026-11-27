@@ -16,11 +16,13 @@ from fitbot.utils import values as V
 Row = dict[str, Any]
 
 _SET_COLUMNS = {
-    "prescribed_set": "s.id, s.position, e.name AS exercise, s.exercise_id, s.set_type,"
+    "prescribed_set": "s.id, s.position, e.name AS exercise, s.exercise_id, e.unilateral,"
+                      " s.set_type,"
                       " s.amrap, s.repetitions_min, s.repetitions_max, s.load_min,"
                       " s.load_max, s.intensity_pct_1rm, s.rpe_min, s.rpe_max, s.rir_min,"
                       " s.rir_max, s.duration_ms, s.distance, s.rest_ms, s.superset, s.notes",
-    "performed_set": "s.id, s.position, e.name AS exercise, s.exercise_id, s.set_type,"
+    "performed_set": "s.id, s.position, e.name AS exercise, s.exercise_id, e.unilateral,"
+                     " s.set_type,"
                      " s.repetitions, s.load, s.rpe, s.rir, s.to_failure, s.side,"
                      " s.duration_ms, s.distance, s.superset, s.time, s.notes",
 }

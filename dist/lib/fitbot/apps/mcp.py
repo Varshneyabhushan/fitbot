@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 from fitbot import config
-from fitbot.adapters.mcp_server import READS, NotFoundError, Server, serve
+from fitbot.adapters.mcp_server import READS, SESSION_PAGE, NotFoundError, Page, Server, serve
 from fitbot.integrations.ingest import IngestClient
 from fitbot.persistence import strength_training_queries as q
 from fitbot.persistence.connection import connect_read_only
@@ -39,6 +40,15 @@ QUERIES: dict[str, Callable[..., dict[str, Any]]] = {
 }
 assert set(QUERIES) == {t.name for t in READS}
 
+# The pages an MCP Apps host shows, shipped beside the code (dist/mcp).
+PAGES_DIR = Path(__file__).resolve().parents[3] / "mcp"
+
+
+def pages() -> list[Page]:
+    return [Page(SESSION_PAGE, "Training session",
+                 "The session's sets, to log as they are done, with set and rest timers",
+                 (PAGES_DIR / "session.html").read_text(encoding="utf-8"))]
+
 
 def build_server(client: IngestClient | None = None) -> Server:
     paths = config.paths()
@@ -48,7 +58,7 @@ def build_server(client: IngestClient | None = None) -> Server:
         with closing(connect_read_only(paths.db)) as conn:
             return QUERIES[name](conn, **arguments)
 
-    return Server(lambda op, arguments: client.call(op, **arguments), run_query)
+    return Server(lambda op, arguments: client.call(op, **arguments), run_query, pages())
 
 
 def main() -> None:
