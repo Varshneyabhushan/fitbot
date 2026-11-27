@@ -1,0 +1,23 @@
+[Unit]
+Description=fitbot WHOOP webhook receiver (the host's reverse proxy forwards to it)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fitbot_whoop
+Group=fitbot_whoop
+UMask=0077
+Environment=FITBOT_WHOOP_SETTINGS=/etc/fitbot/whoop.toml
+ExecStart=/usr/bin/python3 /opt/fitbot/bin/fitbot-whoop webhook
+Restart=always
+RestartSec=5
+MemoryMax=128M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/fitbot/whoop
+
+[Install]
+WantedBy=multi-user.target

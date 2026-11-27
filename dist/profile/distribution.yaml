@@ -1,0 +1,11 @@
+name: fitbot
+version: 0.1.0
+description: "A health and fitness coach that works from your own data."
+hermes_requires: ">=0.23.0"
+# SOUL.md is left out, so an update never replaces the persona the user made their own;
+# install.sh seeds it once. config.yaml is preserved on update by Hermes's default.
+distribution_owned:
+  - config.yaml
+  - cron/jobs.json
+  - scripts
+  - distribution.yaml

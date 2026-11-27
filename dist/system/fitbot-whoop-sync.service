@@ -1,0 +1,19 @@
+[Unit]
+Description=fitbot WHOOP sync (one run: webhook queue, new records, the daily check)
+After=network-online.target fitbot-data.socket
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fitbot_whoop
+Group=fitbot_whoop
+SupplementaryGroups=fitbot_ingest fitbot_read
+UMask=0077
+Environment=FITBOT_WHOOP_SETTINGS=/etc/fitbot/whoop.toml
+ExecStart=/usr/bin/python3 /opt/fitbot/bin/fitbot-whoop sync
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/fitbot/whoop

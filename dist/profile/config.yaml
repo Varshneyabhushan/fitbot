@@ -1,0 +1,5 @@
+# fitbot's starter configuration. The agent and the user may change any of it; the core
+# skills stay root-owned in /opt/fitbot/skills either way.
+skills:
+  external_dirs:
+    - /opt/fitbot/skills

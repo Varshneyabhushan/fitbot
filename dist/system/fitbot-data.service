@@ -1,0 +1,23 @@
+[Unit]
+Description=fitbot data service (the only writer of the health database)
+Requires=fitbot-data.socket
+After=fitbot-data.socket
+
+[Service]
+Type=simple
+User=fitbot_data
+Group=fitbot_data
+# New files get the data directory's group (fitbot_read) and are readable by it only.
+UMask=0027
+ExecStart=/usr/bin/python3 /opt/fitbot/bin/fitbot-data
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/fitbot/data
+
+[Install]
+WantedBy=multi-user.target

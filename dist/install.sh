@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Install or upgrade fitbot. Run as root from the dist/ directory of a checkout:
+#
+#   sudo ./install.sh --agent-user NAME [--hermes /usr/local/bin/hermes]
+#                     [--hermes-home DIR] [--hermes-runtime-dir DIR]
+#                     [--deliver PLATFORM:CHAT_ID]
+#
+# --deliver is where the check-ins send their messages. It is kept in
+# /etc/fitbot/agent.conf and applied after every profile update, because an update
+# replaces the shipped check-ins' definitions, delivery target included.
+#
+# Safe to run again: that is the upgrade. It installs the core root-owned in /opt/fitbot,
+# creates the OS users and directories, starts the data service, and installs (or
+# updates) the agent's Hermes profile `fitbot` for the agent user. It never enables the
+# WHOOP integration or starts the agent's gateway: those are deliberate steps
+# (see data/README.md).
+set -euo pipefail
+
+PREFIX=/opt/fitbot
+DATA=/srv/fitbot
+AGENT_USER=""
+HERMES=/usr/local/bin/hermes
+HERMES_HOME_OPT=""
+RUNTIME_DIR=""
+DELIVER=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --agent-user) AGENT_USER="$2"; shift 2 ;;
+    --hermes) HERMES="$2"; shift 2 ;;
+    --hermes-home) HERMES_HOME_OPT="$2"; shift 2 ;;
+    --hermes-runtime-dir) RUNTIME_DIR="$2"; shift 2 ;;
+    --deliver) DELIVER="$2"; shift 2 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+die() { echo "install.sh: $*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "run as root"
+[ -n "$AGENT_USER" ] || die "--agent-user is required (the OS user the agent runs as)"
+id "$AGENT_USER" >/dev/null 2>&1 || die "no such user: $AGENT_USER"
+# The agent must not be able to get root: root and admins could change the core.
+[ "$(id -u "$AGENT_USER")" -ne 0 ] || die "the agent user must not be root"
+for g in sudo wheel admin docker lxd libvirt; do
+  if id -nG "$AGENT_USER" | tr ' ' '\n' | grep -qx "$g"; then
+    die "the agent user is in the group $g, which can get root; use another user"
+  fi
+done
+command -v systemctl >/dev/null || die "systemd is required"
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || die "Python 3.11 or newer is required"
+[ -x "$HERMES" ] || die "Hermes not found at $HERMES (pass --hermes)"
+command -v sqlite3 >/dev/null || die "the sqlite3 command is required (the skills read the data with it)"
+SRC="$(cd "$(dirname "$0")" && pwd)"
+[ -f "$SRC/lib/fitbot/__init__.py" ] || [ -d "$SRC/lib/fitbot" ] || die "run from fitbot's dist/ directory"
+
+AGENT_HOME="$(getent passwd "$AGENT_USER" | cut -d: -f6)"
+AGENT_GROUP="$(id -gn "$AGENT_USER")"
+HERMES_HOME="${HERMES_HOME_OPT:-$AGENT_HOME/.hermes}"
+
+echo "== groups and users"
+for g in fitbot_ingest fitbot_read; do
+  getent group "$g" >/dev/null || groupadd --system "$g"
+done
+ensure_user() {  # name home groups
+  if ! id "$1" >/dev/null 2>&1; then
+    useradd --system --user-group --home-dir "$2" --no-create-home --shell /usr/sbin/nologin "$1"
+  fi
+  [ -n "$3" ] && usermod -a -G "$3" "$1"
+  return 0
+}
+ensure_user fitbot_data "$DATA/data" ""
+ensure_user fitbot_whoop "$DATA/whoop" "fitbot_ingest,fitbot_read"
+usermod -a -G fitbot_ingest,fitbot_read "$AGENT_USER"
+
+echo "== the core, root-owned, in $PREFIX"
+mkdir -p "$PREFIX"
+rsync -a --delete --exclude '__pycache__' --exclude 'tests' \
+  "$SRC/" "$PREFIX/"
+chown -R root:root "$PREFIX"
+chmod -R go-w "$PREFIX"
+for tool in health-ingest fitbot-watch fitbot-whoop; do
+  ln -sfn "$PREFIX/bin/$tool" "/usr/local/bin/$tool"
+done
+
+echo "== data directories"
+mkdir -p "$DATA"
+chown root:root "$DATA"; chmod 0755 "$DATA"
+install -d -o fitbot_data -g fitbot_read -m 2750 "$DATA/data"
+install -d -o fitbot_whoop -g fitbot_whoop -m 0700 "$DATA/whoop"
+install -d -o fitbot_whoop -g fitbot_whoop -m 0700 "$DATA/whoop/queue"
+# The database is readable by fitbot_read only, never writable but by the data service.
+if [ -f "$DATA/data/health.db" ]; then
+  chown fitbot_data:fitbot_read "$DATA/data/health.db"; chmod 0640 "$DATA/data/health.db"
+fi
+
+echo "== settings an admin may change, outside the core so upgrades keep them"
+install -d -m 0755 /etc/fitbot
+[ -f /etc/fitbot/whoop.toml ] || install -m 0644 "$PREFIX/config/whoop.toml" /etc/fitbot/whoop.toml
+
+echo "== systemd units"
+for unit in fitbot-data.socket fitbot-data.service fitbot-whoop-sync.service \
+            fitbot-whoop-sync.timer fitbot-whoop-sync.path fitbot-whoop-webhook.service; do
+  install -m 0644 "$PREFIX/system/$unit" "/etc/systemd/system/$unit"
+done
+sed -e "s|@AGENT_USER@|$AGENT_USER|g" -e "s|@AGENT_GROUP@|$AGENT_GROUP|g" \
+    -e "s|@AGENT_HOME@|$AGENT_HOME|g" -e "s|@HERMES_HOME@|$HERMES_HOME|g" \
+    -e "s|@HERMES@|$HERMES|g" "$PREFIX/system/fitbot-agent.service.in" \
+    > /etc/systemd/system/fitbot-agent.service
+if [ -n "$RUNTIME_DIR" ]; then
+  sed -i "/^Environment=PATH=/a Environment=HERMES_RUNTIME_DIR=$RUNTIME_DIR" \
+    /etc/systemd/system/fitbot-agent.service
+fi
+TZ_NAME="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+if [ -n "$TZ_NAME" ]; then
+  sed -i "/^Environment=PATH=/a Environment=TZ=$TZ_NAME" /etc/systemd/system/fitbot-agent.service
+fi
+systemctl daemon-reload
+systemctl enable --now fitbot-data.socket
+# A running service keeps old code until restarted; restart it so an upgrade takes effect.
+systemctl try-restart fitbot-data.service fitbot-whoop-webhook.service || true
+
+echo "== the source whoop, registered for the WHOOP integration before anyone else can"
+reply="$(printf '{"op":"register_source","source":"whoop"}\n' \
+  | runuser -u fitbot_whoop -- /usr/bin/python3 "$PREFIX/bin/health-ingest" || true)"
+case "$reply" in
+  *'"ok": true'*|*'"ok":true'*) ;;
+  *) die "could not register the source whoop for fitbot_whoop: $reply" ;;
+esac
+
+echo "== the agent's Hermes profile, for $AGENT_USER"
+as_agent() {
+  runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" HERMES_HOME="$HERMES_HOME" \
+    ${RUNTIME_DIR:+HERMES_RUNTIME_DIR="$RUNTIME_DIR"} PATH=/usr/local/bin:/usr/bin:/bin "$@"
+}
+PROFILE_DIR="$HERMES_HOME/profiles/fitbot"
+if [ -d "$PROFILE_DIR" ]; then
+  as_agent "$HERMES" profile update fitbot --yes
+else
+  as_agent "$HERMES" profile install "$PREFIX/profile" --name fitbot --yes
+fi
+# Where the check-ins deliver: given now, or kept from an earlier install.
+if [ -n "$DELIVER" ]; then
+  printf 'DELIVER=%s\n' "$DELIVER" > /etc/fitbot/agent.conf
+elif [ -f /etc/fitbot/agent.conf ]; then
+  DELIVER="$(sed -n 's/^DELIVER=//p' /etc/fitbot/agent.conf)"
+fi
+if [ -n "$DELIVER" ]; then
+  for job in fitbot-morning fitbot-workout fitbot-nap fitbot-sources; do
+    as_agent "$HERMES" -p fitbot cron edit "$job" --deliver "$DELIVER" >/dev/null
+  done
+  echo "check-ins deliver to $DELIVER"
+fi
+if [ ! -f "$PROFILE_DIR/SOUL.md" ]; then
+  install -o "$AGENT_USER" -g "$AGENT_GROUP" -m 0600 "$PREFIX/profile/SOUL.md" "$PROFILE_DIR/SOUL.md"
+fi
+
+echo
+echo "fitbot is installed. Not done by this script, on purpose:"
+echo "  - enable WHOOP:     see $PREFIX/data/README.md (keys, sign-in, units)"
+echo "  - start the agent:  systemctl enable --now fitbot-agent.service"
+echo "  - review check-ins: runuser -u $AGENT_USER -- $HERMES -p fitbot cron list (they arrive paused)"

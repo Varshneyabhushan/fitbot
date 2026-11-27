@@ -1,0 +1,24 @@
+[Unit]
+Description=fitbot agent (Hermes gateway, profile fitbot)
+After=network-online.target fitbot-data.socket
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@AGENT_USER@
+Group=@AGENT_GROUP@
+WorkingDirectory=@AGENT_HOME@
+Environment=HOME=@AGENT_HOME@
+Environment=HERMES_HOME=@HERMES_HOME@
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=@HERMES@ -p fitbot gateway run --accept-hooks
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=@AGENT_HOME@
+InaccessiblePaths=/srv/fitbot/whoop
+
+[Install]
+WantedBy=multi-user.target

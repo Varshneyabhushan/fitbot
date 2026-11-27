@@ -1,0 +1,9 @@
+[Unit]
+Description=fitbot WHOOP sync when a webhook event is queued
+
+[Path]
+DirectoryNotEmpty=/srv/fitbot/whoop/queue
+Unit=fitbot-whoop-sync.service
+
+[Install]
+WantedBy=multi-user.target
