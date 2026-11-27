@@ -1,0 +1,36 @@
+{
+  "jobs": [
+    {
+      "id": "fitbot-morning",
+      "name": "morning check-in",
+      "schedule": "*/2 * * * *",
+      "monitor_script": "fitbot_watch_morning.py",
+      "deliver": "all",
+      "prompt": "Use the health-data skill to read the person's data and your own records, and the training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A night's sleep and its morning readings have just arrived. If the run context is a \"Monitor Baseline (first run)\", it is setup, not news: reply exactly [SILENT]. Otherwise send a short morning message: how the night went against their own usual, what it suggests for today's plan, and one thing to focus on. Say what is missing rather than guessing."
+    },
+    {
+      "id": "fitbot-workout",
+      "name": "workout debrief",
+      "schedule": "*/5 * * * *",
+      "monitor_script": "fitbot_watch_workout.py",
+      "deliver": "all",
+      "prompt": "Use the health-data skill to read the person's data and your own records, and the training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A workout has just been recorded. If the run context is a \"Monitor Baseline (first run)\", reply exactly [SILENT]. Otherwise send a brief debrief against their plan and their usual, and ask what was in it (exercises, sets, loads, how it felt) if your training log does not have it yet."
+    },
+    {
+      "id": "fitbot-nap",
+      "name": "nap",
+      "schedule": "*/5 * * * *",
+      "monitor_script": "fitbot_watch_nap.py",
+      "deliver": "all",
+      "prompt": "Use the health-data skill to read the person's data and your own records, and the training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A nap has just been recorded. If the run context is a \"Monitor Baseline (first run)\", reply exactly [SILENT]. Otherwise say briefly whether it changes anything for today or tonight; if it changes nothing, reply exactly [SILENT]."
+    },
+    {
+      "id": "fitbot-sources",
+      "name": "data sources",
+      "schedule": "17 * * * *",
+      "monitor_script": "fitbot_watch_sources.py",
+      "deliver": "all",
+      "prompt": "The monitor output lists data sources whose sync failed or went quiet; empty output means every source is fine again. If the run context is a \"Monitor Baseline (first run)\" and nothing is in trouble, reply exactly [SILENT]. Otherwise tell the person in one or two sentences which source is affected since when, that your advice may be missing recent data, and, for a sign-in problem, that the source needs signing in again on the machine. When everything is fine again, say so in one sentence."
+    }
+  ]
+}
