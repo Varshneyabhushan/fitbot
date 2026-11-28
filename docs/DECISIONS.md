@@ -3,6 +3,42 @@
 Why fitbot is built the way it is. Newest first. Each entry says what was decided, why,
 and what was rejected.
 
+## 2026-11-28: A web app for training, over REST; no MCP App
+
+**Decided.** An optional web app, `fitbot-web`, does everything about strength training
+from a phone: programs and their workouts, exercises, the history of sessions, and the
+session in progress, set by set. It is one more adapter over the same operations: a
+REST API whose writes go through the data service, as the person's own OS user
+`fitbot_web`, and whose reads are the shared read-only queries. It serves the app's
+pages too, on localhost; the host puts it behind HTTPS on a private network.
+`install.sh --web` installs it; without the flag nothing changes. The session page,
+until now an MCP App, becomes a screen of the web app, and `fitbot-mcp` serves tools
+only.
+
+**Why.** The MCP App needed a chat host that draws MCP Apps while the agent runs the
+loop, and there is none in this setup: Hermes draws none, Open WebUI draws them only for
+tools it calls itself (so not for the agent's), and the hosts that do (Claude's and
+ChatGPT's apps) bring their own model as the loop. A page nothing can show is dead code
+(principles, simple before clever). The person trains away from the server, on a phone,
+so the app is a web page they open, not something inside a chat.
+
+MCP is for an agent loop to consume; a page has no loop, so it speaks REST, the
+protocol every browser and tool already knows. Both adapters call the same operations,
+so the app and the agent can do exactly the same things and cannot drift apart.
+
+**Rejected.**
+- *NestJS (or any second backend).* The API must call fitbot's operations through the
+  data service and run fitbot's queries; a Node backend would sit in front of that and
+  copy it, in a second language with an npm dependency tree. The adapter is a few
+  hundred lines of standard-library Python.
+- *The page calling `/mcp` over HTTP.* It works (one route covers every tool) but makes
+  the browser an MCP client with no loop, and hides the resources from HTTP's methods,
+  statuses and caching.
+- *Keeping the MCP App beside the REST screen.* Two transports for one page, one of
+  them used by nothing.
+- *A separate repository.* The API belongs with the operations it adapts; only a much
+  larger frontend would earn its own repository, consuming this API.
+
 ## 2026-11-28: Strength training is core, named in the training vocabulary
 
 **Decided.** Strength-training programs and what was done in each session are core

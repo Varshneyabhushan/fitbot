@@ -51,12 +51,13 @@ command, `fitbot`, with subcommands (`integration`, `data`, `overlay`).
 | `fitbot_data` | the data service (migrations, ingest socket, backups) | the database |
 | `fitbot_<integration>` | one shipped integration, e.g. `fitbot_whoop` for the WHOOP sync, webhook and sign-in service; created when the user enables it | that integration's tokens |
 | `fitbot` | the Hermes gateway | the overlay |
+| `fitbot_web` | the web app, when installed (`install.sh --web`) | nothing |
 
 Groups:
 
-- `fitbot_read`: can read the database file. Holds the agent.
-- `fitbot_ingest`: can connect to the ingest socket. Holds the agent and every
-  integration user.
+- `fitbot_read`: can read the database file. Holds the agent and `fitbot_web`.
+- `fitbot_ingest`: can connect to the ingest socket. Holds the agent, every
+  integration user and `fitbot_web`.
 
 The gateway runs with `NoNewPrivileges=yes`, so `sudo` is not an option; writing data
 through a socket owned by the data user is how the agent writes without owning the
@@ -74,12 +75,12 @@ dist/
     cron/jobs.json      check-in jobs, arrive paused
   config/fitbot.toml    the data service's limits
   skills/               the practice half of the domain, loaded through skills.external_dirs
-  bin/                  core tools: health-ingest, fitbot-mcp
+  bin/                  core tools: health-ingest, fitbot-mcp, fitbot-web
   lib/fitbot/           the Python code (see "Code structure"), including the WHOOP
                         integration: its mapping, and next its sync, webhook and sign-in
                         service, run as fitbot_whoop when enabled
   plugin/               the fitbot plugin, if the always-on part of the practice needs one
-  mcp/                  the MCP App's pages, served by fitbot-mcp as ui:// resources
+  web/                  the web app's pages, served by fitbot-web
   data/                 migrations (the schema), README.md
   system/               systemd units, the history timer, the fitbot command
   tests/
@@ -101,7 +102,8 @@ lib/fitbot/
   use_cases/strength_training/  its write operations for strength training
   persistence/            SQLite: connecting, migrations, writes, shared read queries
   integrations/           outside systems: the ingest client, WHOOP
-  adapters/               the ingest socket, the health-ingest CLI, the MCP server
+  adapters/               the ingest socket, the health-ingest CLI, the MCP server,
+                          the REST API
   apps/                   composition roots, one per process
   config.py               the environment and the settings file
 skills/                   the practice half of the domain
@@ -171,7 +173,9 @@ any caller in `fitbot_ingest` may write them, and `ingest_log` records who did.
 | `create_program`, `update_program`, `delete_program` | a program and its details; deleting one leaves its workouts standing alone |
 | `create_workout`, `update_workout` | a workout with its whole prescription (its prescribed sets), replaced as a whole on update |
 | `delete_workout` | a workout; sessions that followed it keep their sets |
-| `update_exercise` | renames an exercise, says whether it is unilateral, or changes its notes; exercises are created by name when first used |
+| `create_exercise` | an exercise on its own, before any set names it; exercises are also created by name when first used |
+| `update_exercise` | renames an exercise, says whether it is unilateral, or changes its notes |
+| `delete_exercise` | an exercise no set names; one that a set names is refused (`in_use`), since deleting it would delete history |
 | `start_session` | starts a training session now or at a given time, optionally following a workout, whose prescribed sets it copies as its own plan for the day |
 | `log_set`, `update_set`, `delete_set` | one performed set of a session, as it happens |
 | `update_session` | ends a session, changes its plan for the day, or changes its times, notes, RPE, workout or device session |
@@ -261,29 +265,69 @@ Each reader gets its own document, and none of them copies the schema:
 stdio, standard library only. It is an adapter like the ingest socket's: it writes
 through the socket, so it runs as whoever starts it and is checked as that OS user, and
 it reads with a read-only connection. Hermes starts it for the agent (`mcp_servers` in
-the profile's `config.yaml`); a web UI on the same machine starts its own, as an OS user
-in `fitbot_ingest` and `fitbot_read`.
+the profile's `config.yaml`). It serves tools only: the web app below has its own
+adapter.
 
 The tools' input schemas are made from the domain's field definitions, so they cannot
 drift from what the data service accepts. Reads are tools too (`list_programs`,
 `get_program`, `list_sessions`, `get_session`, `exercise_history`), running fixed
-read-only queries the UI and the agent share; the agent can still query anything
+read-only queries the web app and the agent share; the agent can still query anything
 itself.
 
-An MCP App lets the person log sets during a session while they chat: `mcp/session.html`,
-served as `ui://fitbot/session` (MCP Apps, SEP-1865, spec 2026-01-26). To a host that
-names the `io.modelcontextprotocol/ui` extension when it connects, `start_session` and
-`get_session` name the page, and the host draws it with the tool's result. The page
-shows the session's own plan as an overview of set chips, and a focus mode that goes
-set by set: Start counts the working time, End logs the set (`log_set`, with its
-`duration_ms` and `time`) and starts the rest, which counts down and then past zero
-until the next Start. A set can be corrected while resting (`update_set`), and Finish
-ends the session (`update_session`). The page keeps nothing of its own: reopened, it
-rebuilds from `get_session`, the rest still running from the last set's end. It makes
-no network calls (the host's sandbox allows none) and takes the host's theme.
+### The web app
 
-Hermes does not draw MCP Apps, so the page needs a host that does: the web UI, talking
-to Hermes through its API server and drawing the page beside the chat.
+`fitbot-web` is an optional web app for strength training, installed with
+`install.sh --web`: programs and their workouts, exercises, the history of sessions, and
+the session in progress, from a phone. It runs as `fitbot_web`, in `fitbot_ingest` and
+`fitbot_read`, so what it writes is checked and logged as that user, and it listens on
+localhost only; the host puts it behind HTTPS on a private network (a tailnet, say), so
+only the person's own devices reach it. It has no accounts: whoever can reach it is the
+person.
+
+It serves two things:
+
+- **A REST API** under `/api`, a thin adapter (`adapters/http_api.py`) over the same
+  operations and reads as `fitbot-mcp`: each route names one operation or read, writes
+  go through the ingest socket and reads use the shared queries. Success is the
+  operation's result as JSON; an error is `{"error": {code, message, field}}` with its
+  HTTP status (`invalid` 400, `not_found` 404, `in_use` 409, `busy` and `unavailable`
+  503). A POST or PATCH must be JSON (`Content-Type: application/json`), and no write
+  may come from another site, same-site ones included (`Sec-Fetch-Site`), so another
+  site open in the same browser cannot write.
+- **The app's pages** (`dist/web/`): plain HTML, CSS and JavaScript modules, no build
+  step. It installs to the home screen and opens full screen (a web app manifest), and
+  a service worker keeps the pages, so it opens without signal.
+
+| Method and path | Operation or read |
+|---|---|
+| `GET /api/programs` · `POST` | `list_programs` · `create_program` |
+| `GET /api/programs/{id}` · `PATCH` · `DELETE` | `get_program` · `update_program` · `delete_program` |
+| `POST /api/workouts` | `create_workout` |
+| `GET /api/workouts/{id}` · `PATCH` · `DELETE` | `get_workout` · `update_workout` · `delete_workout` |
+| `GET /api/exercises` · `POST` | `list_exercises` · `create_exercise` |
+| `PATCH /api/exercises/{id}` · `DELETE` | `update_exercise` · `delete_exercise` |
+| `GET /api/history?exercise=…&sessions=…` | `exercise_history` |
+| `GET /api/sessions?since=…&until=…&limit=…` · `POST` | `list_sessions` · `start_session` |
+| `POST /api/sessions/logged` | `log_session` |
+| `GET /api/sessions/{id}` · `PATCH` · `DELETE` | `get_session` · `update_session` · `delete_session` |
+| `POST /api/sessions/{id}/sets` | `log_set` |
+| `PATCH /api/sets/{id}` · `DELETE` | `update_set` · `delete_set` |
+
+The session screen is the page designed for the session: an overview of set chips and
+a focus mode that goes set by set. Start counts the working time, End logs the set
+(with its `duration_ms` and `time`) and starts the rest, which counts down and then past
+zero until the next Start. A set can be corrected while resting, and Finish ends the
+session. Reopened, it rebuilds from `get_session`, the rest still running from the last
+set's end.
+
+The gym may have no signal, so the app's writes go through a queue kept on the phone:
+each is sent in order, and one that cannot be sent waits and is retried until it is,
+with the screen showing what is waiting. A set keeps the time it was done, so sending
+it late changes nothing. Before a set is sent again after a lost reply, the app looks
+for it in the session (same exercise and time) so it is not logged twice.
+
+The agent sees what the app writes, and the app what the agent writes: both use the
+same tables. Talking to the agent stays in the chat (Discord, or any Hermes client).
 
 ### Backups
 
@@ -481,7 +525,7 @@ damage what was shipped.
 | change any setting, turn anything off | `config.yaml` |
 | add integrations | a script and a cron job in the overlay, writing through `health-ingest` as a new source |
 | add source-specific fields, and new kinds of data | `extra` on core records; its own database in the overlay for anything new |
-| plan and log strength training | the strength-training operations, through `fitbot-mcp` |
+| plan and log strength training | the strength-training operations, through `fitbot-mcp`; the person does the same in the web app |
 | keep its own data in any shape | its own database in the overlay |
 | replace a core calculation | an override skill that calls its own script instead of the core tool |
 | write its own plugins | in the profile's `plugins/`, enabled in its `config.yaml` |
