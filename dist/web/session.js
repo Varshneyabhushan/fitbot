@@ -1,0 +1,625 @@
+// The session screen: an overview of set chips and a focus mode that goes set by set.
+// Start counts the working time and End set logs the set; Log records a set as it stands,
+// done without the timer. Either way the rest starts, counts down, then past zero (with a beep) until the
+// next set. Every write goes through the outbox, so a set is never lost for want of
+// signal; reopened, the screen rebuilds from the session, from what is still waiting to be
+// sent, and from the sets added on this phone that nothing has been logged in yet.
+
+import * as api from './api.js';
+import { esc, kg, clock, offset, range, icons, armed, duration } from './ui.js';
+
+const CACHE = 'fitbot.session.';
+const LAST = 'fitbot.last.';
+
+function load(key, fallback) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
+function save(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage full or off */ } }
+
+// A set as a chip reads it: "70×8", or "15" with no load.
+function setLabel(load, reps) { return load == null ? (reps == null ? '–' : String(reps)) : kg(load) + '×' + (reps == null ? '–' : reps); }
+function setWords(load, reps) { return load == null ? (reps == null ? '–' : reps + ' reps') : kg(load) + ' × ' + (reps == null ? '–' : reps); }
+
+// A beep (and a buzz where the phone can) when rest is over. Browsers allow sound only
+// after a tap, so the first tap on the screen makes the audio context.
+let audio = null;
+function unlockAudio() {
+  if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; } }
+  if (audio && audio.state === 'suspended') audio.resume().catch(() => {});
+}
+function beep() {
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  if (!audio) return;
+  const t = audio.currentTime;
+  [0, 0.25].forEach((d) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0.0001, t + d);
+    g.gain.exponentialRampToValueAtTime(0.3, t + d + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.18);
+    o.connect(g).connect(audio.destination);
+    o.start(t + d); o.stop(t + d + 0.2);
+  });
+}
+
+export function sessionScreen(root, id) {
+  const sid = Number(id);
+  const EXTRA = CACHE + id + '.extra'; // sets added here: [{exercise, unilateral}]
+  let S = null; // {id, workout, start, ended, end, slots, groups}
+  const ui = { mode: 'overview', phase: 'ready', sel: 0, last: null, workStart: 0, restStart: 0, restPlan: null, alerted: true, error: null, adding: false, need: null, loggedAt: 0, paused: null };
+  let exercises = null, lock = null, alive = true;
+  const saveTimers = new Map(); // slot → {timer, save}
+  const lastTime = {}; // exercise, lower case → {date, sets} from its latest other session
+
+  // ---- Loading: the session as the server has it, then what is still waiting. ----
+  async function open() {
+    let session = null;
+    try {
+      session = await api.get('/api/sessions/' + id);
+      save(CACHE + id, session);
+    } catch (err) {
+      session = load(CACHE + id, null);
+      if (!session) { root.innerHTML = '<div class="page full"><div class="loading">' + (err.status === 404 ? 'No such session.' : 'Could not load the session. Check your connection.') + ' <a href="#/" style="text-decoration:underline">Today</a></div></div>'; return; }
+      ui.error = 'Offline: showing the session as last loaded.';
+    }
+    if (!alive) return;
+    build(withWaiting(session));
+    wake();
+    fetchLast();
+  }
+
+  function withWaiting(session) {
+    const sets = (session.performed_sets || []).slice();
+    let ended = session.end_time;
+    for (const entry of api.pending()) {
+      const m = entry.meta;
+      if (!m || m.session !== id) continue;
+      if (m.kind === 'log_set') {
+        const s = m.set;
+        if (sets.some((d) => d.exercise.toLowerCase() === s.exercise.toLowerCase() && d.time === s.time)) continue;
+        sets.push({ id: entry.ref, exercise: s.exercise, side: s.side || null, set_type: s.set_type || 'working', repetitions: s.repetitions, load: s.load, duration_ms: s.duration_ms, time: s.time, waiting: true });
+      } else if (m.kind === 'update_set') {
+        const d = sets.find((x) => x.id === m.target || x.id === api.resolved(m.target));
+        if (d) Object.assign(d, entry.body);
+      } else if (m.kind === 'delete_set') {
+        const i = sets.findIndex((x) => x.id === m.target || x.id === api.resolved(m.target));
+        if (i >= 0) sets.splice(i, 1);
+      } else if (m.kind === 'finish') {
+        ended = entry.body.end_time;
+      } else if (m.kind === 'reopen') {
+        ended = null;
+      }
+    }
+    return { ...session, performed_sets: sets, end_time: ended };
+  }
+
+  // The session's own plan becomes slots, one per set to do (one per side for an exercise
+  // done one side at a time); its performed sets fill them in order. A set done beyond
+  // the plan is a slot of its own, and so is a set added here and not done yet.
+  function build(session) {
+    const slots = [], groups = [], byName = {};
+    const group = (name, unilateral) => {
+      const key = name.toLowerCase();
+      if (!byName[key]) { byName[key] = { name, unilateral: !!unilateral, slots: [], working: 0 }; groups.push(byName[key]); }
+      return byName[key];
+    };
+    const add = (g, slot) => { slot.group = g; g.slots.push(slot); slot.index = slots.length; slots.push(slot); };
+    (session.prescribed_sets || []).forEach((p) => {
+      const g = group(p.exercise, p.unilateral);
+      const n = p.set_type === 'warmup' ? 'W' : String(++g.working);
+      (p.unilateral ? ['left', 'right'] : [null]).forEach((side) => {
+        const load = p.load_max != null ? p.load_max : p.load_min;
+        add(g, { exercise: p.exercise, side, setType: p.set_type, label: n + (side ? side[0].toUpperCase() : ''), planned: true,
+          planLoad: load, planReps: range(p.repetitions_min, p.repetitions_max) + (p.amrap ? '+' : ''),
+          load, reps: p.repetitions_min != null ? p.repetitions_min : p.repetitions_max,
+          restMs: p.rest_ms, done: false, performedId: null, workMs: null, time: null });
+      });
+    });
+    (session.performed_sets || []).forEach((d) => {
+      const g = group(d.exercise, d.unilateral || !!d.side);
+      let slot = g.slots.find((s) => !s.done && s.side === (d.side || null));
+      if (!slot) {
+        const n = d.set_type === 'warmup' ? 'W' : String(++g.working);
+        slot = { exercise: d.exercise, side: d.side || null, setType: d.set_type, label: n + (d.side ? d.side[0].toUpperCase() : ''), planned: false, planLoad: null, planReps: '', restMs: lastRest(g) };
+        add(g, slot);
+      }
+      Object.assign(slot, { done: true, performedId: d.id, load: d.load, reps: d.repetitions, workMs: d.duration_ms, time: d.time });
+    });
+    if (!session.end_time) {
+      for (const e of load(EXTRA, [])) {
+        const g = group(e.exercise, e.unilateral);
+        const sides = g.unilateral ? ['left', 'right'] : [null];
+        const want = load(EXTRA, []).filter((x) => x.exercise.toLowerCase() === g.name.toLowerCase()).length * sides.length;
+        let have = g.slots.filter((s) => !s.planned).length;
+        while (have < want) {
+          const side = sides[have % sides.length];
+          if (side !== 'right') g.working++;
+          add(g, newSlot(g, side, String(g.working)));
+          have++;
+        }
+      }
+    }
+    S = { id: session.id, workout: session.workout || 'Training session', start: Date.parse(session.start_time),
+      ended: !!session.end_time, end: session.end_time ? Date.parse(session.end_time) : null, slots, groups };
+    const openSlot = nextOpen(-1);
+    ui.sel = openSlot != null ? openSlot : Math.max(0, slots.length - 1);
+    const lastDone = slots.filter((s) => s.done && s.time).sort((a, b) => Date.parse(a.time) - Date.parse(b.time)).pop();
+    if (S.ended) ui.phase = 'ended';
+    else if (openSlot == null && slots.length) ui.phase = 'finished';
+    else if (lastDone) {
+      ui.phase = 'rest'; ui.last = lastDone.index; ui.restStart = Date.parse(lastDone.time); ui.restPlan = lastDone.restMs;
+      ui.alerted = !ui.restPlan || Date.now() - ui.restStart > ui.restPlan; // no beep for a rest that ended while away
+    } else ui.phase = 'ready';
+    render();
+  }
+
+  function newSlot(g, side, n) {
+    const prev = g.slots.filter((s) => s.side === side).pop();
+    return { exercise: g.name, side, setType: 'working', label: n + (side ? side[0].toUpperCase() : ''), planned: false, planLoad: null, planReps: '',
+      load: prev ? prev.load : null, reps: prev ? prev.reps : null, restMs: lastRest(g), done: false, performedId: null, workMs: null, time: null };
+  }
+
+  function lastRest(g) { const s = g.slots.filter((x) => x.restMs).pop(); return s ? s.restMs : null; }
+
+  function nextOpen(after) {
+    if (!S) return null;
+    const n = S.slots.length;
+    for (let k = 1; k <= n; k++) { const i = (after + k + n) % n; if (!S.slots[i].done) return i; }
+    return null;
+  }
+
+  // ---- What was done last time, per exercise; it also fills sets with no plan. ----
+  async function fetchLast() {
+    for (const g of S.groups) {
+      const key = g.name.toLowerCase();
+      if (key in lastTime) continue;
+      lastTime[key] = load(LAST + key, null);
+      try {
+        const h = await api.get('/api/history?exercise=' + encodeURIComponent(g.name) + '&sessions=3');
+        const prev = h.sessions.find((x) => x.id !== sid);
+        const sets = prev ? prev.sets.filter((x) => x.load != null || x.repetitions != null) : [];
+        lastTime[key] = sets.length ? { date: prev.start_time, sets: sets.map((x) => ({ load: x.load, reps: x.repetitions, side: x.side || null, warmup: x.set_type === 'warmup' })) } : null;
+        save(LAST + key, lastTime[key]);
+      } catch (err) { /* offline, or never done: what was kept, if anything */ }
+    }
+    if (!alive || !S) return;
+    for (const s of S.slots) {
+      if (s.done) continue;
+      const l = lastFor(s);
+      if (!l) continue;
+      if (s.load == null && s.planLoad == null && l.load != null) s.load = l.load;
+      if (s.reps == null && l.reps != null) s.reps = l.reps;
+    }
+    render();
+  }
+
+  // The set in the same place last time: same side, warm-up or not, nth of its kind.
+  function lastFor(slot) {
+    const l = lastTime[slot.exercise.toLowerCase()];
+    if (!l) return null;
+    const warm = slot.setType === 'warmup';
+    const pool = l.sets.filter((x) => x.side === slot.side && x.warmup === warm);
+    const k = slot.group.slots.filter((x) => x.side === slot.side && (x.setType === 'warmup') === warm).indexOf(slot);
+    return pool.length ? pool[Math.min(Math.max(k, 0), pool.length - 1)] : null;
+  }
+
+  // ---- What the person does. Every write goes through the outbox. ----
+  function start() { ui.paused = { phase: ui.phase, restStart: ui.restStart }; ui.phase = 'working'; ui.workStart = Date.now(); ui.restStart = 0; render(); }
+  function stopTiming() { const p = ui.paused || { phase: 'ready', restStart: 0 }; ui.phase = p.phase; ui.restStart = p.restStart; ui.paused = null; render(); }
+
+  function logSet(slot, timed) {
+    const now = Date.now();
+    if (now - ui.loggedAt < 700) return; // a double tap logs one set, not two
+    if (timed && now - ui.workStart < 1000) return; // nor does a double tap on Start end the set it began
+    if (!timed && slot.reps == null) { ui.need = slot.index; render(); return; }
+    ui.loggedAt = now;
+    const args = { exercise: slot.exercise, time: new Date(now).toISOString() };
+    if (slot.setType) args.set_type = slot.setType;
+    if (slot.side) args.side = slot.side;
+    if (slot.reps != null) args.repetitions = slot.reps;
+    if (slot.load != null) args.load = slot.load;
+    if (timed) args.duration_ms = now - ui.workStart;
+    const ref = api.newRef();
+    Object.assign(slot, { done: true, performedId: ref, workMs: timed ? args.duration_ms : null, time: args.time });
+    api.queue('POST', '/api/sessions/' + id + '/sets', args, { ref, find: { session: id, exercise: slot.exercise, time: args.time },
+      meta: { session: id, kind: 'log_set', set: args } });
+    copyChange((sets) => sets.concat({ id: ref, exercise: args.exercise, side: args.side || null, set_type: args.set_type || 'working', repetitions: args.repetitions, load: args.load, duration_ms: args.duration_ms, time: args.time }));
+    const next = nextOpen(slot.index);
+    ui.last = slot.index; ui.need = null;
+    if (next != null) ui.sel = next;
+    ui.phase = next == null ? 'finished' : 'rest';
+    ui.restStart = now; ui.restPlan = slot.restMs; ui.alerted = false;
+    render();
+  }
+
+  // The phone's copy of the session follows what is logged here and undone, so it is
+  // right when read back with no signal (Today's count, a reload).
+  function copyChange(change) {
+    const copy = load(CACHE + id, null);
+    if (copy) { copy.performed_sets = change(copy.performed_sets || []); save(CACHE + id, copy); }
+  }
+
+  function setPath(slot) { const real = api.resolved(slot.performedId); return '/api/sets/' + (real != null ? real : slot.performedId); }
+
+  function change(slot, field, value) {
+    slot[field] = value;
+    if (field === 'reps' && value != null && ui.need === slot.index) ui.need = null;
+    render();
+    if (!slot.performedId) return;
+    const pending = () => {
+      saveTimers.delete(slot);
+      api.queuePatch(setPath(slot), { load: slot.load, repetitions: slot.reps }, { session: id, kind: 'update_set', target: slot.performedId });
+    };
+    if (saveTimers.has(slot)) clearTimeout(saveTimers.get(slot).timer);
+    saveTimers.set(slot, { timer: setTimeout(pending, 600), save: pending });
+  }
+
+  // 1 kg steps for light weights, 2.5 kg for the rest; reps one at a time.
+  function stepOf(slot, field) { return field === 'reps' ? 1 : (slot.load != null && Math.abs(slot.load) < 20 ? 1 : 2.5); }
+
+  function step(slot, field, sign) {
+    const cur = slot[field] == null ? 0 : slot[field];
+    let value = Math.round((cur + sign * stepOf(slot, field)) * 100) / 100;
+    if (field === 'reps') value = Math.max(0, value);
+    change(slot, field, value);
+  }
+
+  // A logged set goes back to being open. The rest after it goes too.
+  function undo(slot) {
+    if (!slot.performedId) return;
+    if (saveTimers.has(slot)) { clearTimeout(saveTimers.get(slot).timer); saveTimers.delete(slot); }
+    api.queue('DELETE', setPath(slot), undefined, { meta: { session: id, kind: 'delete_set', target: slot.performedId } });
+    const gone = slot.performedId, real = api.resolved(gone);
+    copyChange((sets) => sets.filter((d) => d.id !== gone && d.id !== real));
+    Object.assign(slot, { done: false, performedId: null, workMs: null, time: null });
+    if (ui.last === slot.index) { ui.last = null; ui.restStart = 0; }
+    ui.sel = slot.index;
+    if (!S.ended && ui.phase !== 'working') ui.phase = ui.restStart ? 'rest' : 'ready';
+    render();
+  }
+
+  // A set added here by mistake, not done: it goes, with its other side.
+  function remove(slot) {
+    if (slot.planned || slot.done) return;
+    const g = slot.group, lastSlot = ui.last != null ? S.slots[ui.last] : null;
+    const gone = g.slots.filter((s) => !s.done && !s.planned && s.label.replace(/[LR]$/, '') === slot.label.replace(/[LR]$/, ''));
+    g.slots = g.slots.filter((s) => !gone.includes(s));
+    S.slots = S.slots.filter((s) => !gone.includes(s));
+    S.slots.forEach((s, i) => { s.index = i; });
+    if (String(g.working) === slot.label.replace(/[LR]$/, '')) g.working--;
+    if (!g.slots.length) S.groups.splice(S.groups.indexOf(g), 1);
+    const extras = load(EXTRA, []);
+    for (let i = extras.length - 1; i >= 0; i--) if (extras[i].exercise.toLowerCase() === g.name.toLowerCase()) { extras.splice(i, 1); break; }
+    save(EXTRA, extras);
+    ui.last = lastSlot ? lastSlot.index : null;
+    const open = nextOpen(-1);
+    ui.sel = open != null ? open : Math.max(0, S.slots.length - 1);
+    if (open == null && S.slots.length && ui.phase !== 'working') ui.phase = 'finished';
+    render();
+  }
+
+  function finish() {
+    const now = new Date();
+    api.queue('PATCH', '/api/sessions/' + id, { end_time: now.toISOString(), end_offset: offset(now) }, { meta: { session: id, kind: 'finish' } });
+    S.ended = true; S.end = now.getTime(); ui.phase = 'ended'; ui.mode = 'overview';
+    release();
+    render();
+  }
+
+  function reopen() {
+    api.queue('PATCH', '/api/sessions/' + id, { end_time: null, end_offset: null }, { meta: { session: id, kind: 'reopen' } });
+    S.ended = false; S.end = null;
+    ui.phase = nextOpen(-1) == null ? 'finished' : 'ready';
+    wake();
+    render();
+  }
+
+  // Nothing done yet: the session goes, rather than ending empty.
+  function discard() {
+    api.queue('DELETE', '/api/sessions/' + id, undefined, { meta: { session: sid, kind: 'discard' } });
+    try { localStorage.removeItem(CACHE + id); localStorage.removeItem(EXTRA); } catch (e) { /* ignore */ }
+    S.ended = true; release();
+    location.hash = '#/';
+  }
+
+  function remember(g, count) {
+    const extras = load(EXTRA, []);
+    for (let i = 0; i < count; i++) extras.push({ exercise: g.name, unilateral: g.unilateral });
+    save(EXTRA, extras);
+  }
+
+  // A set beyond the plan: another of the exercise's sets, both sides if it has them.
+  function addSet(g, keep) {
+    const n = String(++g.working);
+    const sides = g.slots.some((s) => s.side) ? ['left', 'right'] : [null];
+    let first = null;
+    for (const side of sides) {
+      const slot = newSlot(g, side, n);
+      slot.group = g; slot.index = S.slots.length; g.slots.push(slot); S.slots.push(slot);
+      if (first == null) first = slot.index;
+    }
+    remember(g, 1);
+    if (ui.phase === 'finished') ui.phase = 'ready';
+    if (ui.phase !== 'working' && (!keep || S.slots[ui.sel].done)) ui.sel = first;
+    render();
+  }
+
+  function addExercise(name) {
+    name = name.trim();
+    if (!name) return;
+    const known = (exercises || []).find((e) => e.name.toLowerCase() === name.toLowerCase());
+    let g = S.groups.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!g) { g = { name: known ? known.name : name, unilateral: !!(known && known.unilateral), slots: [], working: 0 }; S.groups.push(g); }
+    ui.adding = false;
+    addSet(g, true);
+    const cards = root.querySelectorAll('.list section.card');
+    if (cards.length) cards[S.groups.indexOf(g)].scrollIntoView({ block: 'nearest' });
+    fetchLast();
+  }
+
+  // ---- Drawing. Actions render; the clock only updates the [data-tick] parts. ----
+  const resting = () => !!(S && !S.ended && ui.restStart && ui.last != null && (ui.phase === 'rest' || ui.phase === 'ready'));
+  const slotName = (s) => (s.label === 'W' ? 'warm-up' : 'set ' + s.label);
+  const doneCount = () => S.slots.filter((x) => x.done).length;
+
+  function planLine(s) {
+    const l = lastFor(s);
+    return [s.planReps || s.planLoad != null ? 'Plan ' + setWords(s.planLoad, s.planReps || null) : '', l ? 'Last ' + setWords(l.load, l.reps) : ''].filter(Boolean).join(' · ');
+  }
+
+  function chipsView() {
+    return S.groups.map((g, gi) => {
+      const selected = S.slots[ui.sel] && S.slots[ui.sel].group === g;
+      const working = g.slots.filter((s) => s.setType !== 'warmup' && s.restMs)[0] || g.slots[0];
+      return '<section class="card' + (selected ? ' sel' : '') + '"><div class="card-head"><h2>' + esc(g.name) + '</h2><span class="sub">' +
+        (working && working.restMs ? 'rest ' + clock(working.restMs) : '') + '</span></div><div class="chips">' +
+        g.slots.map((s) => {
+          const waiting = s.done && typeof s.performedId === 'string' && api.resolved(s.performedId) == null;
+          const live = s.index === ui.sel && ui.phase === 'working';
+          const cls = 'chip' + (s.done ? (waiting ? ' waiting' : ' done') : (S.ended ? ' skipped' : '')) + (s.index === ui.sel ? ' sel' : '') + (live ? ' live' : '');
+          const label = esc(s.exercise) + ' ' + slotName(s) + ', ' + (s.done ? (waiting ? 'waiting to send' : 'done') : S.ended ? 'not done' : 'to do') + ', ' + setWords(s.load, s.reps);
+          return '<button type="button" class="' + cls + '" data-act="pick" data-slot="' + s.index + '" aria-pressed="' + (s.index === ui.sel) + '" aria-label="' + label +
+            '"><b class="num">' + (s.load == null && s.reps == null && s.workMs ? clock(s.workMs) : setLabel(s.load, s.reps)) + '</b><span class="num">' + s.label + (s.workMs ? ' · ' + clock(s.workMs) : '') + '</span></button>';
+        }).join('') + (S.ended ? '' : '<button type="button" class="chip add" data-act="add-set" data-group="' + gi + '" aria-label="Another set of ' + esc(g.name) + '">+</button>') +
+        '</div></section>';
+    }).join('');
+  }
+
+  function footView() {
+    if (S.ended) return '';
+    if (ui.adding) {
+      const options = (exercises || []).map((e) => '<option value="' + esc(e.name) + '">').join('');
+      return '<form class="add-exercise" data-form="exercise"><input class="input grow" name="name" list="ex-names" placeholder="Exercise" autocomplete="off" required aria-label="Exercise">' +
+        '<datalist id="ex-names">' + options + '</datalist><button class="btn strong" type="submit">Add</button><button class="btn" type="button" data-act="not-adding">Cancel</button></form>';
+    }
+    return '<div class="row list-foot"><button type="button" class="btn" data-act="adding">+ Exercise</button><span class="grow"></span>' +
+      (doneCount() ? (ui.phase === 'finished' ? '' : '<button type="button" class="btn" data-act="finish">Finish early</button>')
+        : '<button type="button" class="link danger-link" data-act="discard">Discard session</button>') + '</div>';
+  }
+
+  function endedView() {
+    const done = doneCount();
+    return '<section class="card summary-card"><div class="card-head"><h2>Session finished</h2><span class="sub num">' + (S.end ? duration(S.end - S.start) : '') + '</span></div>' +
+      '<span class="muted">' + done + ' of ' + S.slots.length + ' sets done</span><div class="row"><a class="btn strong" href="#/history/' + id + '">See it in History</a>' +
+      '<button type="button" class="btn" data-act="reopen">Reopen</button></div></section>';
+  }
+
+  function stepper(slot, field, unit, where) {
+    const value = slot[field] == null ? '' : slot[field];
+    const name = field === 'load' ? 'load' : 'reps';
+    const need = field === 'reps' && ui.need === slot.index;
+    return '<div class="stepper' + (need ? ' need' : '') + '"><button type="button" data-act="step" data-where="' + where + '" data-field="' + field + '" data-d="-1" aria-label="Less ' + name + '">−</button>' +
+      '<label><input class="num" inputmode="decimal" data-where="' + where + '" data-field="' + field + '" value="' + value + '" aria-label="' + name + '"' + (need ? ' aria-invalid="true"' : '') + '><small>' + unit + '</small></label>' +
+      '<button type="button" data-act="step" data-where="' + where + '" data-field="' + field + '" data-d="1" aria-label="More ' + name + '">+</button></div>';
+  }
+
+  function headView(right) {
+    return '<header class="session-head">' + right + '<button type="button" class="waiting-chip hidden" data-tick="waiting" data-act="flush" aria-label="Changes waiting to send; tap to retry"></button>' +
+      '<span class="num muted count">' + doneCount() + '/' + S.slots.length + '</span>';
+  }
+
+  function panelView(s) {
+    if (!s || (S.ended && !s.done)) return '';
+    let clockHtml = '';
+    if (ui.phase === 'working') clockHtml = '<div class="panel-clock"><span class="cap">Working</span><span class="num" data-tick="work"></span></div>';
+    else if (resting()) clockHtml = '<div class="panel-clock"><span class="cap" data-tick="restlabel" aria-live="assertive">Rest</span><span class="num" data-tick="rest"></span></div>';
+    const line = planLine(s);
+    let actions;
+    if (ui.phase === 'working') actions = '<button type="button" class="plain" data-act="stop">Cancel</button><button type="button" class="mid strong-bg grow" data-act="end">End set</button>';
+    else if (ui.phase === 'finished' && !S.ended) actions = (s.done ? '<button type="button" class="plain" data-act="undo">Undo log</button>' : '') + '<button type="button" class="mid strong-bg grow" data-act="finish">Finish session</button>';
+    else if (s.done) actions = '<span class="sub grow">Logged · changes save as you edit</span>' + (S.ended ? '' : '<button type="button" class="plain" data-act="undo">Undo log</button>');
+    else actions = '<button type="button" class="plain" data-act="log">Log</button><button type="button" class="mid accent-bg grow" data-act="start">Start</button>';
+    return '<div class="panel"><div class="panel-head"><div class="grow" style="min-width:0"><b>' + esc(s.exercise) + '</b> <span class="muted">· ' + slotName(s) + '</span>' +
+      (line ? '<div class="sub num">' + esc(line) + '</div>' : '') + justLogged() +
+      (!s.planned && !s.done && !S.ended ? '<button type="button" class="link small-link" data-act="remove">Remove this set</button>' : '') + '</div>' + clockHtml + '</div>' +
+      (ui.need === s.index ? '<div class="need-note" role="alert">Enter the reps first.</div>' : '') +
+      '<div class="row">' + stepper(s, 'load', 'kg', 'sel') + stepper(s, 'reps', 'reps', 'sel') + '</div>' +
+      '<div class="row">' + actions + '</div></div>';
+  }
+
+  // What the last tap logged, so a log never goes unseen.
+  function justLogged() {
+    const l = ui.last != null ? S.slots[ui.last] : null;
+    if (!l || !l.done || Date.now() - ui.loggedAt > 60000) return '';
+    return '<div class="sub logged-note num">✓ Logged ' + esc(l.exercise) + ' ' + slotName(l) + ': ' + esc(setWords(l.load, l.reps)) + '</div>';
+  }
+
+  function overviewView() {
+    const s = S.slots[ui.sel];
+    return '<div class="view">' + headView('<a class="back" href="#/" aria-label="Back to Today">' + icons.back + '</a>' +
+      '<div class="grow" style="min-width:0"><h1 class="ellipsis">' + esc(S.workout) + '</h1><span class="sub num" data-tick="elapsed"></span></div>') +
+      (!S.ended && S.slots.length ? '<button type="button" class="btn" data-act="focus">Focus</button>' : '') + '</header>' +
+      errorView() + '<div class="list">' + (S.ended ? endedView() : '') + (S.slots.length ? chipsView() : '<div class="empty">No sets planned. Add an exercise to start.</div>') + footView() + '</div>' +
+      panelView(s) + '</div>';
+  }
+
+  function focusView() {
+    const s = S.slots[ui.sel], done = doneCount();
+    const head = headView('<button type="button" class="btn" data-act="overview" style="padding:0 12px 0 6px">' + icons.back.replace('<svg', '<svg width="18" height="18"') + 'Overview</button><span class="grow"></span>' +
+      '<span class="num muted" data-tick="elapsed"></span><span class="muted">·</span>') + '</header>' +
+      '<div class="bar"><div style="width:' + (100 * done / Math.max(1, S.slots.length)) + '%"></div></div>' + errorView();
+    const setText = (s.label === 'W' ? 'Warm-up' : 'Set ' + s.label) + ' · ' + (s.group.slots.indexOf(s) + 1) + ' of ' + s.group.slots.length;
+    const stage = (body, actions, center) => '<div class="view">' + head + '<main class="stage"><div class="stage-body' + (center ? ' center' : '') + '">' + body + '</div><div class="actions">' + actions + '</div></main></div>';
+    if (ui.phase === 'working') {
+      return stage('<div class="title" style="align-items:center"><span class="muted" style="font-size:13px">' + setText + '</span><h1 style="font-size:24px">' + esc(s.exercise) +
+        '</h1><span class="muted num">' + setWords(s.load, s.reps) + '</span></div>' +
+        '<div class="ring"><svg width="240" height="240" viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="110" fill="none" stroke="var(--accent)" stroke-width="8"></circle></svg>' +
+        '<div class="ring-in"><span class="cap">Working</span><span class="clock num" data-tick="work" role="timer"></span></div></div>',
+        '<button type="button" class="plain big-h" data-act="stop">Cancel</button><button type="button" class="big strong-bg" data-act="end">End set</button>', true);
+    }
+    if (ui.phase === 'rest' && resting()) {
+      const last = S.slots[ui.last];
+      return stage('<div class="ring"><svg width="240" height="240" viewBox="0 0 240 240" aria-hidden="true">' +
+        '<circle cx="120" cy="120" r="110" fill="none" stroke="var(--line)" stroke-width="8"></circle>' +
+        '<circle data-tick="ring" cx="120" cy="120" r="110" fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round" stroke-dasharray="691.15" stroke-dashoffset="0" transform="rotate(-90 120 120)"></circle></svg>' +
+        '<div class="ring-in"><span class="cap" data-tick="restlabel" aria-live="assertive">Rest</span><span class="clock num" data-tick="rest" role="timer"></span><span class="muted num" style="font-size:13px">' +
+        (ui.restPlan ? 'of ' + clock(ui.restPlan) : 'no rest planned') + '</span></div></div>' +
+        (last ? '<div class="logged"><div class="panel-head"><span class="muted">Logged · ' + esc(last.exercise) + ' ' + slotName(last) + '</span><span class="muted num">' +
+          (last.workMs ? clock(last.workMs) + ' working' : '') + '</span></div><div class="row">' + stepper(last, 'load', 'kg', 'last') + stepper(last, 'reps', 'reps', 'last') + '</div></div>' : '') +
+        '<div class="panel-head" style="font-size:14px;width:100%"><span><span class="muted">Next ·</span> ' + esc(s.exercise) + ' ' + slotName(s) + '</span><span class="muted num">' + esc(setWords(s.load, s.reps)) + '</span></div>',
+        (ui.restPlan ? '<button type="button" class="plain big-h" data-act="more">+30s</button>' : '') + '<button type="button" class="big accent-bg" data-act="next">Next set</button>', false);
+    }
+    if (ui.phase === 'finished' || ui.phase === 'ended') {
+      let work = 0; S.slots.forEach((x) => { work += x.workMs || 0; });
+      return stage('<h1 style="margin:0;font-size:28px;font-weight:600">' + (ui.phase === 'ended' ? 'Session finished' : 'All sets done') + '</h1><span class="muted num">' +
+        done + ' sets' + (work ? ' · ' + clock(work) + ' working' : '') + '</span>',
+        (ui.phase === 'finished' ? '<button type="button" class="plain big-h" data-act="overview">Overview</button><button type="button" class="big strong-bg" data-act="finish">Finish session</button>'
+          : '<button type="button" class="big strong-bg" data-act="overview">Overview</button>'), true);
+    }
+    const upcoming = S.slots.filter((x) => !x.done && x.index !== s.index).slice(0, 3);
+    const line = planLine(s);
+    return stage('<div class="title"><span class="muted" style="font-size:13px">' + setText + '</span><h1>' + esc(s.exercise) + '</h1>' +
+      (line ? '<span class="muted num" style="font-size:14px">' + esc(line) + '</span>' : '') +
+      (resting() ? '<span class="num rest-line"><span data-tick="restlabel">Rest</span> <span data-tick="rest"></span></span>' : '') + '</div>' +
+      (ui.need === s.index ? '<div class="need-note" role="alert">Enter the reps first.</div>' : '') +
+      '<div class="pair">' + tile(s, 'load', 'kg') + tile(s, 'reps', 'reps') + '</div>' +
+      (upcoming.length ? '<div class="next"><span class="cap" style="padding-bottom:6px">Next</span>' + upcoming.map((u) =>
+        '<div><span>' + esc(u.exercise) + ' <span class="muted">· ' + u.label + '</span></span><span class="muted num">' + esc(setWords(u.load, u.reps)) + '</span></div>').join('') + '</div>' : ''),
+      '<button type="button" class="plain big-h" data-act="log">Log</button><button type="button" class="big accent-bg" data-act="start">Start</button>', false);
+  }
+
+  function tile(s, field, cap) {
+    const value = s[field] == null ? '' : s[field];
+    const need = field === 'reps' && ui.need === s.index;
+    return '<div class="tile' + (need ? ' need' : '') + '"><span class="cap">' + cap + '</span>' +
+      '<input class="num" inputmode="decimal" data-where="sel" data-field="' + field + '" value="' + value + '" aria-label="' + cap + '"' + (need ? ' aria-invalid="true"' : '') + '>' +
+      '<div class="tile-row"><button type="button" data-act="step" data-where="sel" data-field="' + field + '" data-d="-1" aria-label="Less ' + cap + '">−</button>' +
+      '<button type="button" data-act="step" data-where="sel" data-field="' + field + '" data-d="1" aria-label="More ' + cap + '">+</button></div></div>';
+  }
+
+  function errorView() {
+    const msg = ui.error || api.status().error;
+    return msg ? '<div class="notice" role="alert" style="margin:0 16px 8px"><span>' + esc(msg) + '</span><button type="button" data-act="dismiss">Dismiss</button></div>' : '';
+  }
+
+  function render() {
+    if (!S || !alive) return;
+    const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('form[data-form]');
+    if (focused) return; // typing an exercise's name: do not redraw under the keyboard
+    root.innerHTML = '<div class="page full">' + (ui.mode === 'focus' && S.slots.length ? focusView() : overviewView()) + '</div>';
+    if (ui.adding) { const input = root.querySelector('form[data-form] input'); if (input) input.focus(); }
+    tick();
+  }
+
+  function tick() {
+    if (!S) return;
+    const now = Date.now(), upTo = S.end || now;
+    const restGone = now - ui.restStart, left = ui.restPlan ? ui.restPlan - restGone : null, over = left != null && left < 0;
+    if (resting() && over && !ui.alerted) { ui.alerted = true; beep(); }
+    const waiting = api.status().waiting;
+    root.querySelectorAll('[data-tick]').forEach((el) => {
+      switch (el.getAttribute('data-tick')) {
+        case 'elapsed': el.textContent = S.ended ? 'Finished' : clock(upTo - S.start) + ' so far'; break;
+        case 'clock': el.textContent = clock(upTo - S.start); break;
+        case 'work': el.textContent = clock(now - ui.workStart); break;
+        case 'rest': el.textContent = left == null ? clock(restGone) : (over ? '+' + clock(-left) : clock(left)); el.style.color = over ? 'var(--over)' : ''; break;
+        case 'restlabel': el.textContent = over ? 'Rest over' : 'Rest'; el.style.color = over ? 'var(--over)' : ''; break;
+        case 'waiting': el.textContent = waiting ? waiting + ' to send' : ''; el.classList.toggle('hidden', !waiting); break;
+        case 'ring':
+          el.setAttribute('stroke-dashoffset', left == null || over ? '0' : (691.15 * restGone / ui.restPlan).toFixed(1));
+          el.setAttribute('stroke', over ? 'var(--over)' : 'var(--accent)'); break;
+      }
+    });
+  }
+
+  // ---- The screen stays on during a session. ----
+  async function wake() {
+    if (!S || S.ended || !('wakeLock' in navigator) || document.hidden) return;
+    try { lock = await navigator.wakeLock.request('screen'); } catch (e) { lock = null; }
+  }
+  function release() { if (lock) { lock.release().catch(() => {}); lock = null; } }
+  const onVisible = () => { if (!document.hidden) wake(); };
+
+  const slotFor = (where) => (where === 'last' ? S.slots[ui.last] : S.slots[ui.sel]);
+
+  function onClick(event) {
+    unlockAudio();
+    const el = event.target.closest('[data-act]');
+    if (!el || !S) return;
+    const act = el.getAttribute('data-act');
+    if (act === 'pick') { if (ui.phase !== 'working') { ui.sel = Number(el.getAttribute('data-slot')); ui.need = null; render(); } }
+    else if (act === 'step') { const s = slotFor(el.getAttribute('data-where')); if (s) step(s, el.getAttribute('data-field'), Number(el.getAttribute('data-d'))); }
+    else if (act === 'start') start();
+    else if (act === 'stop') stopTiming();
+    else if (act === 'flush') api.flush();
+    else if (act === 'end') logSet(S.slots[ui.sel], true);
+    else if (act === 'log') logSet(S.slots[ui.sel], false);
+    else if (act === 'undo') { if (armed(el, 'Tap to undo')) undo(S.slots[ui.sel]); }
+    else if (act === 'remove') { if (armed(el, 'Tap to remove')) remove(S.slots[ui.sel]); }
+    else if (act === 'more') { ui.restPlan += 30000; ui.alerted = false; tick(); }
+    else if (act === 'next') { ui.phase = 'ready'; render(); }
+    else if (act === 'finish') { if (nextOpen(-1) == null || armed(el, 'Tap again to finish')) finish(); }
+    else if (act === 'reopen') reopen();
+    else if (act === 'discard') { if (armed(el, 'Tap again to discard')) discard(); }
+    else if (act === 'focus') { ui.mode = 'focus'; render(); }
+    else if (act === 'overview') { ui.mode = 'overview'; render(); }
+    else if (act === 'dismiss') { ui.error = null; api.clearError(); render(); }
+    else if (act === 'add-set') addSet(S.groups[Number(el.getAttribute('data-group'))]);
+    else if (act === 'adding') {
+      ui.adding = true; render();
+      if (!exercises) api.get('/api/exercises').then((r) => { exercises = r.exercises; const dl = root.querySelector('#ex-names'); if (dl) dl.innerHTML = exercises.map((e) => '<option value="' + esc(e.name) + '">').join(''); }, () => { exercises = []; });
+    } else if (act === 'not-adding') { ui.adding = false; document.activeElement && document.activeElement.blur(); render(); }
+  }
+  function onSubmit(event) {
+    const form = event.target.closest('form[data-form="exercise"]');
+    if (!form) return;
+    event.preventDefault();
+    const name = form.elements.name.value;
+    document.activeElement && document.activeElement.blur();
+    addExercise(name);
+  }
+  function onChange(event) {
+    const el = event.target;
+    if (!el.matches('input[data-field]') || !S) return;
+    const s = slotFor(el.getAttribute('data-where'));
+    const raw = el.value.trim().replace('−', '-').replace(',', '.');
+    const value = raw === '' ? null : Number(raw);
+    if (!s || (value != null && !isFinite(value))) { render(); return; }
+    change(s, el.getAttribute('data-field'), value);
+  }
+
+  root.addEventListener('click', onClick);
+  root.addEventListener('submit', onSubmit);
+  root.addEventListener('change', onChange);
+  document.addEventListener('visibilitychange', onVisible);
+  // Redraw when a set has been sent (its chip stops waiting), unless that would take a
+  // field from under the person's fingers.
+  const stopListening = api.onChange(() => {
+    const active = document.activeElement;
+    if (ui.mode === 'overview' && !(active && root.contains(active) && active.tagName === 'INPUT')) render();
+  });
+  const timerId = setInterval(tick, 250);
+  root.innerHTML = '<div class="page full"><div class="loading">Loading the session…</div></div>';
+  open();
+
+  return function close() {
+    alive = false;
+    clearInterval(timerId);
+    // Edits still waiting for the pause after typing are queued now rather than lost.
+    saveTimers.forEach((t) => { clearTimeout(t.timer); t.save(); });
+    root.removeEventListener('click', onClick);
+    root.removeEventListener('submit', onSubmit);
+    root.removeEventListener('change', onChange);
+    document.removeEventListener('visibilitychange', onVisible);
+    stopListening();
+    release();
+  };
+}

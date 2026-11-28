@@ -13,8 +13,12 @@ metadata:
 # Strength training
 
 Programs, workouts and sessions are kept with the fitbot tools (the `fitbot` MCP
-server). They are the person's record, and a UI reads them too, so never keep them
-anywhere else: not in your own database, and not only in memory.
+server). They are the person's record, and the web app reads and writes them too, so
+never keep them anywhere else: not in your own database, and not only in memory.
+
+The person may log a session in the web app while you are not in the conversation, so
+read before you answer about one: `list_sessions` for what is in progress or recent,
+`get_session` for its sets. A set may be there that you did not log.
 
 ## The model
 
