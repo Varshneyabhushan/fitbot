@@ -66,28 +66,14 @@ class McpTest(unittest.TestCase):
         self.assertTrue(tools["get_session"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["delete_set"]["annotations"]["destructiveHint"])
 
-    def test_a_host_that_draws_apps_gets_the_session_page(self):
+    def test_it_serves_tools_only(self):
         init = self.rpc("initialize", protocolVersion="2025-06-18", capabilities={"extensions": {
-            mcp_server.UI_EXTENSION: {"mimeTypes": [mcp_server.UI_MIME]}}})
-        self.assertIn("resources", init["result"]["capabilities"])
-        tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
-        for name in ("start_session", "get_session"):
-            self.assertEqual(tools[name]["_meta"]["ui"]["resourceUri"], mcp_server.SESSION_PAGE)
-        self.assertNotIn("_meta", tools["log_set"])
-        listed = self.rpc("resources/list")["result"]["resources"]
-        self.assertEqual([(r["uri"], r["mimeType"]) for r in listed],
-                         [(mcp_server.SESSION_PAGE, mcp_server.UI_MIME)])
-        page = self.rpc("resources/read", uri=mcp_server.SESSION_PAGE)["result"]["contents"][0]
-        self.assertEqual(page["mimeType"], mcp_server.UI_MIME)
-        self.assertTrue(page["text"].startswith("<!doctype html>"))
-        self.assertIn("ui/initialize", page["text"])
-        self.assertEqual(self.rpc("resources/read", uri="ui://fitbot/other")["error"]["code"],
-                         mcp_server.INVALID_PARAMS)
-
-    def test_other_hosts_get_the_tools_without_the_page(self):
-        self.rpc("initialize", protocolVersion="2025-06-18", capabilities={})
+            "io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}})
+        self.assertEqual(set(init["result"]["capabilities"]), {"tools"})
         tools = self.rpc("tools/list")["result"]["tools"]
         self.assertFalse(any("_meta" in t for t in tools))
+        self.assertEqual(self.rpc("resources/list")["error"]["code"],
+                         mcp_server.METHOD_NOT_FOUND)
 
     def test_every_write_tool_is_an_operation_of_the_data_service(self):
         ops = set(self.db.use_cases)
