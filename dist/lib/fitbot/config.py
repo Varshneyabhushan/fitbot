@@ -26,6 +26,7 @@ class Paths:
     settings: Path  # the build's settings file; root-owned in an install
     whoop_dir: Path  # the WHOOP integration's keys, tokens and queue
     whoop_settings: Path
+    web_pages: Path  # the web app's pages, shipped in the build
 
 
 def paths() -> Paths:
@@ -38,7 +39,18 @@ def paths() -> Paths:
         whoop_dir=Path(env.get("FITBOT_WHOOP_DIR", "/srv/fitbot/whoop")),
         whoop_settings=Path(env.get("FITBOT_WHOOP_SETTINGS",
                                     str(_DIST / "config" / "whoop.toml"))),
+        web_pages=Path(env.get("FITBOT_WEB_PAGES", str(_DIST / "web"))),
     )
+
+
+def web_listen() -> tuple[str, int]:
+    """Where fitbot-web listens: $FITBOT_WEB_LISTEN, host:port, on localhost unless told."""
+    raw = os.environ.get("FITBOT_WEB_LISTEN", "127.0.0.1:8793")
+    host, _, port = raw.rpartition(":")
+    if not host or not port.isdigit() or not 0 < int(port) < 65536:
+        raise InvalidInput(f"FITBOT_WEB_LISTEN must be host:port, not {raw!r}",
+                           "FITBOT_WEB_LISTEN")
+    return host.strip("[]"), int(port)
 
 
 def _limit(low: int, high: int) -> Any:
