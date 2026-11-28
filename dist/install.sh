@@ -3,11 +3,16 @@
 #
 #   sudo ./install.sh --agent-user NAME [--hermes /usr/local/bin/hermes]
 #                     [--hermes-home DIR] [--hermes-runtime-dir DIR]
-#                     [--deliver PLATFORM:CHAT_ID]
+#                     [--deliver PLATFORM:CHAT_ID] [--web [HOST:PORT]]
 #
 # --deliver is where the check-ins send their messages. It is kept in
 # /etc/fitbot/agent.conf and applied after every profile update, because an update
 # replaces the shipped check-ins' definitions, delivery target included.
+#
+# --web installs the optional web app, fitbot-web, as the OS user fitbot_web, listening on
+# HOST:PORT (127.0.0.1:8793 unless given). The choice is kept in /etc/fitbot/web.conf, so
+# an upgrade without the flag keeps the web app and its address. Put it behind the host's
+# reverse proxy, on a private network: it has no accounts of its own.
 #
 # Safe to run again: that is the upgrade. It installs the core root-owned in /opt/fitbot,
 # creates the OS users and directories, starts the data service, and installs (or
@@ -23,6 +28,7 @@ HERMES=/usr/local/bin/hermes
 HERMES_HOME_OPT=""
 RUNTIME_DIR=""
 DELIVER=""
+WEB=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,7 +37,9 @@ while [ $# -gt 0 ]; do
     --hermes-home) HERMES_HOME_OPT="$2"; shift 2 ;;
     --hermes-runtime-dir) RUNTIME_DIR="$2"; shift 2 ;;
     --deliver) DELIVER="$2"; shift 2 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    --web)
+      if [ $# -gt 1 ] && [[ "$2" != --* ]]; then WEB="$2"; shift 2; else WEB=127.0.0.1:8793; shift; fi ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -79,7 +87,7 @@ rsync -a --delete --exclude '__pycache__' --exclude 'tests' \
   "$SRC/" "$PREFIX/"
 chown -R root:root "$PREFIX"
 chmod -R go-w "$PREFIX"
-for tool in health-ingest fitbot-watch fitbot-whoop fitbot-mcp; do
+for tool in health-ingest fitbot-watch fitbot-whoop fitbot-mcp fitbot-web; do
   ln -sfn "$PREFIX/bin/$tool" "/usr/local/bin/$tool"
 done
 
@@ -119,6 +127,22 @@ systemctl daemon-reload
 systemctl enable --now fitbot-data.socket
 # A running service keeps old code until restarted; restart it so an upgrade takes effect.
 systemctl try-restart fitbot-data.service fitbot-whoop-webhook.service || true
+
+echo "== the web app (optional)"
+if [ -n "$WEB" ]; then
+  [[ "$WEB" =~ ^[^:]+:[0-9]+$ ]] || die "--web takes HOST:PORT, not $WEB"
+  printf 'FITBOT_WEB_LISTEN=%s\n' "$WEB" > /etc/fitbot/web.conf
+fi
+if [ -f /etc/fitbot/web.conf ]; then
+  ensure_user fitbot_web /nonexistent "fitbot_ingest,fitbot_read"
+  install -m 0644 "$PREFIX/system/fitbot-web.service" /etc/systemd/system/fitbot-web.service
+  systemctl daemon-reload
+  systemctl enable fitbot-web.service >/dev/null 2>&1
+  systemctl restart fitbot-web.service
+  echo "fitbot-web listens on $(sed -n 's/^FITBOT_WEB_LISTEN=//p' /etc/fitbot/web.conf)"
+else
+  echo "not installed (pass --web to install it)"
+fi
 
 echo "== the source whoop, registered for the WHOOP integration before anyone else can"
 reply="$(printf '{"op":"register_source","source":"whoop"}\n' \

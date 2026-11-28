@@ -1,0 +1,23 @@
+[Unit]
+Description=fitbot web app (strength training and its REST API, on localhost; the host's reverse proxy serves it)
+After=network.target fitbot-data.socket
+
+[Service]
+Type=simple
+User=fitbot_web
+Group=fitbot_web
+SupplementaryGroups=fitbot_ingest fitbot_read
+UMask=0077
+# FITBOT_WEB_LISTEN=host:port, when not 127.0.0.1:8793; kept by install.sh across upgrades.
+EnvironmentFile=-/etc/fitbot/web.conf
+ExecStart=/usr/bin/python3 /opt/fitbot/bin/fitbot-web
+Restart=always
+RestartSec=5
+MemoryMax=128M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

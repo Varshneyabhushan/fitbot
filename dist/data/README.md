@@ -11,6 +11,7 @@ existing WHOOP history in. For the design, see docs/plan.md.
 | `fitbot-whoop-sync.service`, `.timer`, `.path` | `fitbot_whoop` | one WHOOP sync: hourly, and at once when a webhook event is queued |
 | `fitbot-whoop-webhook.service` | `fitbot_whoop` | WHOOP's webhook receiver, on a local port the host's reverse proxy forwards to |
 | `fitbot-agent.service` | the agent user | the Hermes gateway for the profile `fitbot` |
+| `fitbot-web.service` (optional) | `fitbot_web` | the web app for strength training and its REST API, on a local port the host's reverse proxy serves |
 
 The core is in `/opt/fitbot`, root-owned. Readers (the agent, the check-ins) open the
 database read-only through the group `fitbot_read`; writers reach the socket through
@@ -40,6 +41,21 @@ upgrade, which replaces the shipped check-ins' definitions), and resume them
 (`hermes -p fitbot cron resume <id>`). Hermes installs a messaging platform's library on first use; under a
 sandboxed gateway it cannot, so install it as the agent user first: `hermes pm install
 --extra discord`.
+
+## The web app (optional)
+
+`install.sh --web` (or `--web HOST:PORT`, `127.0.0.1:8793` unless given) installs
+`fitbot-web`: programs, workouts, exercises, the history of sessions and the session in
+progress, from a phone. It has no accounts, so serve it only on a private network, for
+example a reverse proxy bound to the host's tailnet address:
+
+    https://training.example.ts.net {
+        reverse_proxy 127.0.0.1:8793
+    }
+
+The address is kept in `/etc/fitbot/web.conf`; later upgrades keep the web app. To
+remove it: `systemctl disable --now fitbot-web.service`, then delete
+`/etc/fitbot/web.conf`.
 
 ## Enable WHOOP
 
