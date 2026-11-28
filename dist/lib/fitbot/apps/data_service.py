@@ -28,7 +28,8 @@ from fitbot.use_cases.ingest.record_originals import RecordOriginals
 from fitbot.use_cases.ingest.refresh_facts import RefreshFacts
 from fitbot.use_cases.ingest.register_source import RegisterSource
 from fitbot.use_cases.ingest.report_sync import ReportSync
-from fitbot.use_cases.strength_training.exercise import UpdateExercise
+from fitbot.use_cases.strength_training.exercise import (CreateExercise, DeleteExercise,
+                                                         UpdateExercise)
 from fitbot.use_cases.strength_training.performed_set import DeleteSet, LogSet, UpdateSet
 from fitbot.use_cases.strength_training.program import (CreateProgram, DeleteProgram,
                                                         UpdateProgram)
@@ -56,7 +57,8 @@ def build_use_cases(conn: sqlite3.Connection, limits: IngestLimits) -> dict[str,
             use_cases[use_case.op] = use_case
     for use_case in (CreateProgram(conn), UpdateProgram(conn), DeleteProgram(conn),
                      CreateWorkout(conn, limits), UpdateWorkout(conn, limits),
-                     DeleteWorkout(conn), UpdateExercise(conn),
+                     DeleteWorkout(conn), CreateExercise(conn), UpdateExercise(conn),
+                     DeleteExercise(conn),
                      StartSession(conn, limits), UpdateSession(conn, limits), LogSession(conn, limits),
                      DeleteSession(conn), LogSet(conn), UpdateSet(conn), DeleteSet(conn)):
         use_cases[use_case.op] = use_case

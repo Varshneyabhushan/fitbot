@@ -90,6 +90,13 @@ def exercise_named(conn: sqlite3.Connection, name: str) -> Row | None:
     return None if found is None else dict(found)
 
 
+def exercise_sets(conn: sqlite3.Connection, exercise_id: int) -> int:
+    """How many prescribed and performed sets name this exercise."""
+    return conn.execute("SELECT (SELECT COUNT(*) FROM prescribed_set WHERE exercise_id = ?)"
+                        " + (SELECT COUNT(*) FROM performed_set WHERE exercise_id = ?)",
+                        (exercise_id, exercise_id)).fetchone()[0]
+
+
 def exercise_id(conn: sqlite3.Connection, name: str, written_by: str, written_at: str) -> int:
     """The id of the exercise with this name, created if it is new."""
     found = exercise_named(conn, name)

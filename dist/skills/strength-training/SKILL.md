@@ -36,7 +36,8 @@ anywhere else: not in your own database, and not only in memory.
   apart per side. Its prescribed sets are per side.
 - An exercise is named in their words. Before naming one, check `list_exercises` and
   reuse the existing name ("Bench press", not a new "Barbell bench"), so its history
-  stays in one place.
+  stays in one place. Sets create their exercises; `create_exercise` makes one ahead of
+  them, and `delete_exercise` removes one no set names (a typo).
 
 ## When to Use
 

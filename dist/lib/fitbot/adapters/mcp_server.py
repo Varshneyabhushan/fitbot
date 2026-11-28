@@ -143,9 +143,15 @@ WRITES = (
                   "sets": _PRESCRIPTION}, ["id"]), False),
     Tool("delete_workout", "Delete a workout and its prescription. Sessions that followed "
          "it keep their sets.", _object({"id": _ID}, ["id"]), False),
+    Tool("create_exercise", "Create an exercise before any set names it (sets also create "
+         "theirs by name). A name another exercise has is refused.",
+         _object(_fields(st.EXERCISE_FIELDS), _required(st.EXERCISE_FIELDS)), False),
     Tool("update_exercise", "Rename an exercise, say whether it is done one side at a "
          "time (unilateral), or change its notes. A name another exercise has is refused.",
          _object({"id": _ID, **_fields(st.EXERCISE_FIELDS, update=True)}, ["id"]), False),
+    Tool("delete_exercise", "Delete an exercise that no set names; one with sets is "
+         "refused (in_use), since deleting it would delete history.",
+         _object({"id": _ID}, ["id"]), False),
     Tool("start_session", "Start a training session, now unless start_time is given, "
          "optionally following a workout: the session gets its own copy of the workout's "
          "prescribed sets, its plan for the day. Log its sets with log_set as they are "

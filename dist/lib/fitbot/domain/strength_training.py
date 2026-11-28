@@ -47,6 +47,13 @@ class NotFound(FitbotError):
     code = "not_found"
 
 
+class InUse(FitbotError):
+    """The row is still named by others (an exercise by its sets), so deleting it would
+    delete them too."""
+
+    code = "in_use"
+
+
 NOTES = Field("notes", "text", "anything else, in the person's words")
 NAME = Field("name", "text", "its name, in the person's words", required=True)
 

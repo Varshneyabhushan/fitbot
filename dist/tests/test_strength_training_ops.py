@@ -102,6 +102,25 @@ class ProgramAndWorkoutTest(OpsTest):
         self.assertEqual(self.call("update_exercise", id=squat, name="Low-bar squat")["name"],
                          "Low-bar squat")
 
+    def test_an_exercise_on_its_own(self):
+        made = self.call("create_exercise", name=" Dumbbell row ", unilateral=True)
+        self.assertEqual(made["name"], "Dumbbell row")
+        self.assertEqual(self.rows("SELECT name, unilateral FROM exercise"),
+                         [("Dumbbell row", 1)])
+        self.assertEqual(self.error("create_exercise", name="dumbbell ROW").field, "name")
+        self.call("create_workout", name="Pull", sets=[{"exercise": "Dumbbell row"}])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM exercise"), [(1,)])
+
+    def test_only_an_exercise_no_set_names_can_be_deleted(self):
+        unused = self.call("create_exercise", name="Typo")["id"]
+        self.call("create_workout", name="A", sets=[{"exercise": "Squat"}])
+        squat = self.rows("SELECT id FROM exercise WHERE name = 'Squat'")[0][0]
+        refused = self.error("delete_exercise", id=squat)
+        self.assertEqual((refused.code, refused.details["sets"]), ("in_use", 1))
+        self.assertEqual(self.call("delete_exercise", id=unused)["deleted"], 1)
+        self.assertEqual(self.rows("SELECT name FROM exercise"), [("Squat",)])
+        self.assertEqual(self.error("delete_exercise", id=unused).code, "not_found")
+
 
 class SessionTest(OpsTest):
     def test_a_session_as_it_happens(self):
