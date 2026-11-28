@@ -3,7 +3,7 @@
 #
 #   sudo ./install.sh --agent-user NAME [--hermes /usr/local/bin/hermes]
 #                     [--hermes-home DIR] [--hermes-runtime-dir DIR]
-#                     [--deliver PLATFORM:CHAT_ID] [--web [HOST:PORT]]
+#                     [--deliver PLATFORM:CHAT_ID] [--web [HOST:PORT]] [--web-url URL]
 #
 # --deliver is where the check-ins send their messages. It is kept in
 # /etc/fitbot/agent.conf and applied after every profile update, because an update
@@ -13,6 +13,9 @@
 # HOST:PORT (127.0.0.1:8793 unless given). The choice is kept in /etc/fitbot/web.conf, so
 # an upgrade without the flag keeps the web app and its address. Put it behind the host's
 # reverse proxy, on a private network: it has no accounts of its own.
+#
+# --web-url is where the person opens it (https://host[:port]), kept in the same file;
+# with it, the agent's tools give the link to a session. It installs the web app too.
 #
 # Safe to run again: that is the upgrade. It installs the core root-owned in /opt/fitbot,
 # creates the OS users and directories, starts the data service, and installs (or
@@ -29,6 +32,7 @@ HERMES_HOME_OPT=""
 RUNTIME_DIR=""
 DELIVER=""
 WEB=""
+WEB_URL=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,7 +43,8 @@ while [ $# -gt 0 ]; do
     --deliver) DELIVER="$2"; shift 2 ;;
     --web)
       if [ $# -gt 1 ] && [[ "$2" != --* ]]; then WEB="$2"; shift 2; else WEB=127.0.0.1:8793; shift; fi ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    --web-url) WEB_URL="${2%/}"; shift 2 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -129,9 +134,18 @@ systemctl enable --now fitbot-data.socket
 systemctl try-restart fitbot-data.service fitbot-whoop-webhook.service || true
 
 echo "== the web app (optional)"
-if [ -n "$WEB" ]; then
+if [ -n "$WEB" ] || [ -n "$WEB_URL" ]; then
+  # What is not given now stays as it was set before.
+  old_listen="$(sed -n 's/^FITBOT_WEB_LISTEN=//p' /etc/fitbot/web.conf 2>/dev/null || true)"
+  old_url="$(sed -n 's/^FITBOT_WEB_URL=//p' /etc/fitbot/web.conf 2>/dev/null || true)"
+  WEB="${WEB:-${old_listen:-127.0.0.1:8793}}"
+  WEB_URL="${WEB_URL:-$old_url}"
   [[ "$WEB" =~ ^[^:]+:[0-9]+$ ]] || die "--web takes HOST:PORT, not $WEB"
-  printf 'FITBOT_WEB_LISTEN=%s\n' "$WEB" > /etc/fitbot/web.conf
+  [ -z "$WEB_URL" ] || [[ "$WEB_URL" =~ ^https?://[^/[:space:]]+(/[^[:space:]]*)?$ ]] \
+    || die "--web-url takes https://host[:port], not $WEB_URL"
+  { printf 'FITBOT_WEB_LISTEN=%s\n' "$WEB"
+    [ -z "$WEB_URL" ] || printf 'FITBOT_WEB_URL=%s\n' "$WEB_URL"; } > /etc/fitbot/web.conf
+  chmod 0644 /etc/fitbot/web.conf  # the agent's tools read the address
 fi
 if [ -f /etc/fitbot/web.conf ]; then
   ensure_user fitbot_web /nonexistent "fitbot_ingest,fitbot_read"
@@ -140,6 +154,8 @@ if [ -f /etc/fitbot/web.conf ]; then
   systemctl enable fitbot-web.service >/dev/null 2>&1
   systemctl restart fitbot-web.service
   echo "fitbot-web listens on $(sed -n 's/^FITBOT_WEB_LISTEN=//p' /etc/fitbot/web.conf)"
+  url="$(sed -n 's/^FITBOT_WEB_URL=//p' /etc/fitbot/web.conf)"
+  echo "the agent links sessions to: ${url:-nothing (pass --web-url to give the address)}"
 else
   echo "not installed (pass --web to install it)"
 fi

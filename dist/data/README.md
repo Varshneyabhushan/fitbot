@@ -53,7 +53,11 @@ example a reverse proxy bound to the host's tailnet address:
         reverse_proxy 127.0.0.1:8793
     }
 
-The address is kept in `/etc/fitbot/web.conf`; later upgrades keep the web app. To
+Give the address the person opens it at with `--web-url https://training.example.ts.net`:
+the agent's tools then return a session's link (`url` on `start_session`, `get_session`
+and `log_session`), so the agent can hand it over when a session starts.
+
+The address and the link are kept in `/etc/fitbot/web.conf`; later upgrades keep both. To
 remove it: `systemctl disable --now fitbot-web.service`, then delete
 `/etc/fitbot/web.conf`.
 

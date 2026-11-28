@@ -10,6 +10,7 @@ import unittest
 import support_db
 from support import DIST
 
+from fitbot import config
 from fitbot.adapters import mcp_server
 from fitbot.adapters.socket_server import Dispatcher, serve
 from fitbot.apps.mcp import build_server
@@ -23,9 +24,13 @@ class McpTest(unittest.TestCase):
         self.socket_path = self.db.dir / "ingest.sock"
         self.service = serve(Dispatcher(self.db.use_cases, 1 << 20), self.socket_path)
         threading.Thread(target=self.service.serve_forever, daemon=True).start()
+        # The web app's settings: none unless a test writes them.
+        self.web_conf = self.db.dir / "web.conf"
         self.env = {"FITBOT_DB": str(self.db.path),
-                    "FITBOT_INGEST_SOCKET": str(self.socket_path)}
-        self.saved = {k: os.environ.get(k) for k in self.env}
+                    "FITBOT_INGEST_SOCKET": str(self.socket_path),
+                    "FITBOT_WEB_CONF": str(self.web_conf)}
+        self.saved = {k: os.environ.get(k) for k in [*self.env, "FITBOT_WEB_URL"]}
+        os.environ.pop("FITBOT_WEB_URL", None)
         os.environ.update(self.env)
         self.server = build_server(IngestClient(self.socket_path))
         self.next_id = 0
@@ -107,6 +112,36 @@ class McpTest(unittest.TestCase):
         self.assertEqual(len(history["sessions"][0]["sets"]), 3)
         self.assertEqual(self.db.conn.execute(
             "SELECT COUNT(*) FROM ingest_log WHERE op = 'log_set' AND ok = 1").fetchone()[0], 3)
+
+    def test_without_the_web_apps_address_there_is_no_link(self):
+        session = self.ok("start_session", start_offset="+05:30")
+        self.assertNotIn("url", session)
+        self.assertNotIn("url", self.ok("get_session", id=session["id"]))
+
+    def test_sessions_link_to_the_web_app(self):
+        self.web_conf.write_text("FITBOT_WEB_LISTEN=127.0.0.1:8793\n"
+                                 "FITBOT_WEB_URL=https://training.example.ts.net/\n")
+        self.server = build_server(IngestClient(self.socket_path))
+        base = "https://training.example.ts.net/#/"
+        started = self.ok("start_session", start_offset="+05:30")
+        self.assertEqual(started["url"], base + "session/" + str(started["id"]))
+        self.assertEqual(self.ok("get_session", id=started["id"])["url"],
+                         base + "session/" + str(started["id"]))
+        self.ok("update_session", id=started["id"], end_time="2099-01-01T00:00:00Z")
+        self.assertEqual(self.ok("get_session", id=started["id"])["url"],
+                         base + "history/" + str(started["id"]))
+        logged = self.ok("log_session", start_time="2026-01-01T10:00:00Z",
+                         start_offset="+05:30", sets=[])
+        self.assertEqual(logged["url"], base + "history/" + str(logged["id"]))
+        self.assertNotIn("url", self.ok("list_programs"))
+
+    def test_an_address_not_shaped_like_a_url_is_left_out(self):
+        for bad in ("training.example.ts.net", "https://", "javascript:alert(1)",
+                    "https://a b"):
+            self.web_conf.write_text(f"FITBOT_WEB_URL={bad}\n")
+            self.assertIsNone(config.web_url(), bad)
+        os.environ["FITBOT_WEB_URL"] = "http://127.0.0.1:8793"
+        self.assertEqual(config.web_url(), "http://127.0.0.1:8793")
 
     def test_errors_are_tool_errors(self):
         error, value = self.tool("log_set", session_id=1, exercise="Squat")

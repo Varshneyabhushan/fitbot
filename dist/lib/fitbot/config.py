@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -51,6 +52,27 @@ def web_listen() -> tuple[str, int]:
         raise InvalidInput(f"FITBOT_WEB_LISTEN must be host:port, not {raw!r}",
                            "FITBOT_WEB_LISTEN")
     return host.strip("[]"), int(port)
+
+
+WEB_URL = re.compile(r"^https?://[^/\s]+(/[^\s]*)?$")
+
+
+def web_url() -> str | None:
+    """Where the person opens the web app, as they reach it (https://host[:port][/path]),
+    without a trailing slash; None when not given. $FITBOT_WEB_URL, else the
+    FITBOT_WEB_URL line of the web app's settings ($FITBOT_WEB_CONF,
+    /etc/fitbot/web.conf), which install.sh --web-url writes. One not shaped like a URL
+    is left out, so a bad setting loses the link rather than the tools."""
+    raw = os.environ.get("FITBOT_WEB_URL")
+    if raw is None:
+        try:
+            text = Path(os.environ.get("FITBOT_WEB_CONF", "/etc/fitbot/web.conf")).read_text()
+        except OSError:
+            return None
+        found = re.search(r"^FITBOT_WEB_URL=(.*)$", text, re.M)
+        raw = found.group(1) if found else None
+    raw = (raw or "").strip().rstrip("/")
+    return raw if WEB_URL.match(raw) else None
 
 
 def _limit(low: int, high: int) -> Any:

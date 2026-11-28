@@ -298,6 +298,14 @@ It serves two things:
   step. It installs to the home screen and opens full screen (a web app manifest), and
   a service worker keeps the pages, so it opens without signal.
 
+The agent can hand over a session's link. `install.sh --web-url URL` keeps the address
+the person opens the app at in `/etc/fitbot/web.conf` (readable by all, like the rest of
+`/etc/fitbot`), `config.web_url()` reads it, and `fitbot-mcp`'s composition root adds
+`url` to what names a session (`start_session`, `get_session`, `log_session`): the
+session screen while it is open, its history page once ended. The address is the
+host's, so it lives in the host's settings, never in the build; without it there is no
+`url`, and the skill tells the agent not to make one up.
+
 | Method and path | Operation or read |
 |---|---|
 | `GET /api/programs` · `POST` | `list_programs` · `create_program` |

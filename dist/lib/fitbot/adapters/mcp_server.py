@@ -143,7 +143,8 @@ WRITES = (
     Tool("start_session", "Start a training session, now unless start_time is given, "
          "optionally following a workout: the session gets its own copy of the workout's "
          "prescribed sets, its plan for the day. Log its sets with log_set as they are "
-         "done, and end it with update_session.",
+         "done, and end it with update_session. When the web app is installed, the "
+         "result has url: the session in the app, for the person to open.",
          _object({**_session_properties(update=False), "prescribed_sets": _SESSION_PLAN}),
          False),
     Tool("update_session", "Change a session: give end_time to end it, or prescribed_sets "
@@ -186,7 +187,7 @@ READS = (
                   "limit": {"type": "integer", "minimum": 1, "maximum": 1000,
                             "description": "at most this many, 50 unless given"}}), True),
     Tool("get_session", "A session's own plan (its prescribed sets) beside its performed "
-         "sets.",
+         "sets; with url, its page in the web app when one is installed.",
          _object({"id": _ID}, ["id"]), True),
     Tool("exercise_history", "One exercise's performed sets in its latest sessions, newest "
          "first: the numbers to progress from.",

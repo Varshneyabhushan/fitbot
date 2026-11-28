@@ -57,7 +57,9 @@ read before you answer about one: `list_sessions` for what is in progress or rec
    the loads provisional in the set's notes.
 2. **During a session.** `start_session` when they start, with the workout they are
    doing: the session gets its own copy of the workout's sets, its plan for the day.
-   `log_set` for each set as they report it, `update_session` with `end_time` when they
+   If the result has a `url`, give it to them as it is: the session in the web app,
+   where they can log sets themselves. Never make a link up; without `url` there is
+   none. `log_set` for each set as they report it, `update_session` with `end_time` when they
    finish. Keep replies short: they are between sets. If they ask what is next, read
    `get_session`: the day's plan is beside what is done. If the day's plan changes
    (less time, a sore shoulder), change it with `update_session` and
