@@ -28,14 +28,6 @@
       "prompt": "Use the health-data skill to read the person's data and your own records, and the training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A nap has just been recorded. If the run context is a \"Monitor Baseline (first run)\", reply exactly [SILENT]. Otherwise say briefly whether it changes anything for today or tonight; if it changes nothing, reply exactly [SILENT]."
     },
     {
-      "id": "fitbot-session",
-      "name": "session debrief",
-      "schedule": "0 4 1 1 *",
-      "deliver": "all",
-      "wrap_response": false,
-      "prompt": "Use the strength-training and training skills. This job runs when the person finishes a training session in the web app, and the run context names that session. If the run context names no session (a run on the schedule), reply exactly [SILENT]. Otherwise read it with get_session, link the device exercise_session of the same time if there is one, and send a short debrief: what they did against its plan and their exercise_history, and one thing for next time. Say what is missing rather than guessing."
-    },
-    {
       "id": "fitbot-sources",
       "name": "data sources",
       "schedule": "17 * * * *",

@@ -21,9 +21,10 @@
 # --session-webhook makes the web app tell the agent when a session is finished: it enables
 # the Hermes webhook of the profile that talks to the person (--webhook-profile, `fitbot`
 # unless given) on 127.0.0.1:PORT (8644 unless given), adds a route there that starts the
-# check-in "session debrief", and gives the web app the route's secret, which Hermes
-# generates, in /etc/fitbot/web-webhook.conf (root only). Kept across upgrades. Restart
-# that profile's gateway afterwards.
+# agent with the session's id and delivers its debrief to --deliver (which it therefore
+# needs), and gives the web app the route's secret, which Hermes generates, in
+# /etc/fitbot/web-webhook.conf (root only). Kept across upgrades. Restart that profile's
+# gateway afterwards.
 #
 # Safe to run again: that is the upgrade. It installs the core root-owned in /opt/fitbot,
 # creates the OS users and directories, starts the data service, and installs (or
@@ -199,7 +200,7 @@ elif [ -f /etc/fitbot/agent.conf ]; then
   DELIVER="$(sed -n 's/^DELIVER=//p' /etc/fitbot/agent.conf)"
 fi
 if [ -n "$DELIVER" ]; then
-  for job in fitbot-morning fitbot-workout fitbot-nap fitbot-session fitbot-sources; do
+  for job in fitbot-morning fitbot-workout fitbot-nap fitbot-sources; do
     as_agent "$HERMES" -p fitbot cron edit "$job" --deliver "$DELIVER" >/dev/null
   done
   echo "check-ins deliver to $DELIVER"
@@ -222,29 +223,17 @@ if [ -n "$HOOK_PORT$HOOK_PROFILE" ] || [ -f "$HOOK_CONF" ]; then
   if [ "$HOOK_PROFILE" = default ]; then hook_home="$HERMES_HOME"
   else hook_home="$HERMES_HOME/profiles/$HOOK_PROFILE"; fi
   [ -d "$hook_home" ] || die "no such Hermes profile: $HOOK_PROFILE"
+  [[ "$DELIVER" =~ ^[a-z0-9_]+:.+$ ]] \
+    || die "--session-webhook needs --deliver PLATFORM:CHAT_ID, where the debrief goes"
   hook() { as_agent "$HERMES" -p "$HOOK_PROFILE" "$@"; }
   hook config set platforms.webhook.enabled true >/dev/null
   hook config set platforms.webhook.extra.host 127.0.0.1 >/dev/null  # this machine only
   hook config set platforms.webhook.extra.port "$HOOK_PORT" >/dev/null
-  # The check-in the route starts. The profile fitbot ships it; another profile gets a
-  # copy of the shipped one.
-  job="session debrief"
-  prompt="$(/usr/bin/python3 -I -c 'import json, sys
-print(next(j["prompt"] for j in json.load(open(sys.argv[1]))["jobs"] if j["id"] == "fitbot-session"))' \
-    "$PREFIX/profile/cron/jobs.json")"
-  if [ "$HOOK_PROFILE" != fitbot ]; then
-    if as_agent /usr/bin/python3 -I -c 'import json, sys
-sys.exit(0 if any(j.get("name") == sys.argv[2] for j in json.load(open(sys.argv[1]))["jobs"]) else 1)' \
-        "$hook_home/cron/jobs.json" "$job" 2>/dev/null; then
-      hook cron edit "$job" --prompt "$prompt" >/dev/null
-    else
-      hook cron create '0 4 1 1 *' "$prompt" --name "$job" --deliver all --no-wrap-response >/dev/null
-    fi
-  fi
-  [ -z "$DELIVER" ] || hook cron edit "$job" --deliver "$DELIVER" >/dev/null
-  hook cron resume "$job" >/dev/null  # a paused job ignores its webhook
-  hook webhook subscribe fitbot-session --cron-job "$job" \
-    --prompt 'The person finished training session {session_id} in the web app at {end_time}.' >/dev/null
+  # The route starts an agent run of its own, in the gateway, so the session's id reaches
+  # it in the prompt. It has the profile's MCP servers, fitbot's tools among them.
+  hook webhook subscribe fitbot-session --skills strength-training \
+    --deliver "${DELIVER%%:*}" --deliver-chat-id "${DELIVER#*:}" \
+    --prompt 'The person has just finished training session {session_id} in the web app, at {end_time}. Read it with get_session, compare it with its plan and with exercise_history, and send them a short debrief: what they did against the plan, what changed from before, and one thing for next time. Say what is missing rather than guessing.' >/dev/null
   secret="$(as_agent /usr/bin/python3 -I -c 'import json, sys
 print(json.load(open(sys.argv[1]))["fitbot-session"]["secret"])' "$hook_home/webhook_subscriptions.json")"
   [[ "$secret" =~ ^[A-Za-z0-9_-]{20,}$ ]] || die "Hermes gave no usable webhook secret"

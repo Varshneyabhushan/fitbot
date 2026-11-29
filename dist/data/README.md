@@ -66,11 +66,12 @@ remove it: `systemctl disable --now fitbot-web.service`, then delete
 `install.sh --session-webhook` makes the web app tell the agent when a session is
 finished, so it sends a debrief at once. Name the profile that talks to the person if it
 is not `fitbot` (`--webhook-profile default`), and the port if 8644 is taken
-(`--session-webhook 8645`). It enables that profile's Hermes webhook on `127.0.0.1`,
-adds the route `fitbot-session`, which starts the check-in "session debrief", and gives
-the web app the secret Hermes generated for it. Then restart that profile's gateway; a
-gateway serving several profiles takes the webhook in its default profile. That profile
-needs fitbot's skills and tools, and a `--deliver` target (or its own) for the message.
+(`--session-webhook 8645`). It needs a delivery target for the debrief (`--deliver
+<platform>:<chat id>`, given once and kept). It enables that profile's Hermes webhook on
+`127.0.0.1`, adds the route `fitbot-session`, which starts the agent with the session's
+id and the skill `strength-training`, and gives the web app the secret Hermes generated
+for it. Then restart that profile's gateway; a gateway serving several profiles takes the
+webhook in its default profile. That profile needs fitbot's skills and MCP server.
 
 If the gateway cannot be reached, the web app retries for a few minutes, then logs it
 (`journalctl -u fitbot-web`); the session is saved either way. To turn it off, delete
