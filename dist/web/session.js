@@ -49,6 +49,7 @@ export function sessionScreen(root, id) {
   let exercises = null, lock = null, alive = true;
   const saveTimers = new Map(); // slot → {timer, save}
   const lastTime = {}; // exercise, lower case → {date, sets} from its latest other session
+  const asked = new Set(); // the exercises whose history the server has answered for
 
   // ---- Loading: the session as the server has it, then what is still waiting. ----
   async function open() {
@@ -111,7 +112,7 @@ export function sessionScreen(root, id) {
         add(g, { exercise: p.exercise, side, setType: p.set_type, label: n + (side ? side[0].toUpperCase() : ''), planned: true,
           planLoad: load, planReps: range(p.repetitions_min, p.repetitions_max) + (p.amrap ? '+' : ''),
           load, reps: p.repetitions_min != null ? p.repetitions_min : p.repetitions_max,
-          restMs: p.rest_ms, done: false, performedId: null, workMs: null, time: null });
+          note: p.notes, restMs: p.rest_ms, done: false, performedId: null, workMs: null, time: null });
       });
     });
     (session.performed_sets || []).forEach((d) => {
@@ -179,6 +180,7 @@ export function sessionScreen(root, id) {
         const sets = prev ? prev.sets.filter((x) => x.load != null || x.repetitions != null) : [];
         lastTime[key] = sets.length ? { date: prev.start_time, sets: sets.map((x) => ({ load: x.load, reps: x.repetitions, side: x.side || null, warmup: x.set_type === 'warmup' })) } : null;
         save(LAST + key, lastTime[key]);
+        asked.add(key);
       } catch (err) { /* offline, or never done: what was kept, if anything */ }
     }
     if (!alive || !S) return;
@@ -368,7 +370,8 @@ export function sessionScreen(root, id) {
 
   function planLine(s) {
     const l = lastFor(s);
-    return [s.planReps || s.planLoad != null ? 'Plan ' + setWords(s.planLoad, s.planReps || null) : '', l ? 'Last ' + setWords(l.load, l.reps) : ''].filter(Boolean).join(' · ');
+    const history = l ? 'Last ' + setWords(l.load, l.reps) : asked.has(s.exercise.toLowerCase()) ? 'No comparable history' : '';
+    return [s.planReps || s.planLoad != null ? 'Plan ' + setWords(s.planLoad, s.planReps || null) : '', history].filter(Boolean).join(' · ');
   }
 
   const chipText = (s) => (s.load == null && s.reps == null && s.workMs ? clock(s.workMs) : setLabel(s.load, s.reps));
@@ -439,7 +442,7 @@ export function sessionScreen(root, id) {
     else if (s.done) actions = '<span class="sub grow">Logged · changes save as you edit</span>' + (S.ended ? '' : '<button type="button" class="plain" data-act="undo">Undo log</button>');
     else actions = '<button type="button" class="plain" data-act="log">Log</button><button type="button" class="mid accent-bg grow" data-act="start">Start</button>';
     return '<div class="panel"><div class="panel-head"><div class="grow" style="min-width:0"><b>' + esc(s.exercise) + '</b> <span class="muted">· ' + slotName(s) + '</span>' +
-      (line ? '<div class="sub num">' + esc(line) + '</div>' : '') + justLogged() +
+      (line ? '<div class="sub num">' + esc(line) + '</div>' : '') + (s.note ? '<div class="sub">' + esc(s.note) + '</div>' : '') + justLogged() +
       (!s.planned && !s.done && !S.ended ? '<button type="button" class="link small-link" data-act="remove">Remove this set</button>' : '') + '</div>' + clockHtml + '</div>' +
       (ui.need === s.index ? '<div class="need-note" role="alert">Enter the reps first.</div>' : '') +
       '<div class="row">' + stepper(s, 'load', 'kg') + stepper(s, 'reps', 'reps') + '</div>' +
@@ -473,6 +476,7 @@ export function sessionScreen(root, id) {
     // The set in hand: what it is, and its load and reps, open to change.
     const current = '<div class="title"><span class="muted" style="font-size:13px">' + setText + '</span><h1>' + esc(s.exercise) + '</h1>' +
       (line ? '<span class="muted num" style="font-size:14px">' + esc(line) + '</span>' : '') +
+      (s.note ? '<span class="muted" style="font-size:14px">' + esc(s.note) + '</span>' : '') +
       (ui.phase !== 'working' && resting() ? '<span class="num rest-line"><span data-tick="restlabel">Rest</span> <span data-tick="rest"></span></span>' : '') + '</div>' +
       (ui.need === s.index ? '<div class="need-note" role="alert">Enter the reps first.</div>' : '') +
       '<div class="pair">' + tile(s, 'load', 'kg') + tile(s, 'reps', 'reps') + '</div>';

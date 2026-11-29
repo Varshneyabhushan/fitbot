@@ -327,8 +327,9 @@ focus mode that goes set by set. Start counts the working time, with the set's l
 reps open to change; End logs the set as it then reads (with its `duration_ms` and
 `time`) and turns the screen to the rest timer, which counts down and then past zero
 until the next Start. The set just logged shows as one line, which opens it in the
-overview to be corrected, and Finish ends the session. Reopened, it rebuilds from
-`get_session`, the rest still running from the last set's end.
+overview to be corrected, and Finish ends the session. Each set shows its plan, its note
+and what was done last time, or that there is no comparable history. Reopened, it
+rebuilds from `get_session`, the rest still running from the last set's end.
 
 The gym may have no signal, so the app's writes go through a queue kept on the phone:
 each is sent in order, and one that cannot be sent waits and is retried until it is,
