@@ -45,50 +45,13 @@ read before you answer about one: `list_sessions` for what is in progress or rec
 
 ## When to Use
 
-- They want a program or a change to one.
-- They ask for their next workout, or its link.
-- They are training now, or tell you about a session they did.
-- They ask how a lift is progressing, or what to do next time.
+Read the file for what they are asking before you act.
 
-## Procedure
-
-1. **A program.** Ask what the `training` skill asks (goal, days, equipment, injuries).
-   Create it with `create_program`, then one `create_workout` per day with its sets.
-   Set loads from their `exercise_history`; with none, ask what they lift now, or mark
-   the loads provisional in the set's notes.
-2. **Their next workout.** When they ask for it, or for its link, decide today's plan
-   then, not before. Read the program (`list_programs`, `get_program`), their current
-   goal in their words (the program's `goal`, and what they have told you since),
-   recent sessions (`list_sessions`: which workout is next, and whether one is in
-   progress), and `exercise_history` for each exercise you consider. Choose the
-   exercises, sets, reps, effort and rest for that goal and today, with the `training`
-   skill. Suggest each load from what they did in comparable sets; the workout's loads
-   are the template's, not today's. With no comparable history, leave the load out and
-   say so. Note briefly in a set's notes why a target changed. Then `start_session`
-   with the workout and `prescribed_sets`: the whole plan for the day, which they can
-   edit in the app. The workout itself stays as it is. If a
-   session is already in progress, don't start another: give its link, and change its
-   plan with `update_session` only if nothing is logged yet or they ask. Tell them
-   what you changed, which exercises have no history, and give the `url`.
-3. **During a session.** `start_session` when they start, with the workout they are
-   doing: the session gets its own copy of the workout's sets, its plan for the day.
-   If the result has a `url`, give it to them as it is: the session in the web app,
-   where they can log sets themselves. Never make a link up; without `url` there is
-   none. `log_set` for each set as they report it, `update_session` with `end_time` when they
-   finish. Keep replies short: they are between sets. If they ask what is next, read
-   `get_session`: the day's plan is beside what is done. If the day's plan changes
-   (less time, a sore shoulder), change it with `update_session` and
-   `prescribed_sets`; the workout stays as it is.
-4. **After the fact.** "Did 3x5 squat at 100 yesterday": `log_session` with its start
-   time and the sets. Ask for the time only if it matters; a session needs a start.
-5. **A device session.** When a band records a workout, link it: `update_session` with
-   its `exercise_session_id`, so heart rate and duration join the sets.
-6. **Progress.** Compare performed with prescribed (`get_session`) and look at
-   `exercise_history` before changing loads. Progress from their numbers, not a
-   template.
-7. **Changing a program.** Propose the change and get their agreement first; then
-   `update_workout`. A plan has no versions, so say in the workout's notes what changed
-   and why. Past sessions keep the plan they started with, and their sets.
+| They | Read |
+|---|---|
+| want a program or a change to one | `references/program.md` |
+| ask for their next workout or its link, how a lift is progressing, or what to do next time | `references/next-workout.md` |
+| are training now, or tell you about a session they did; or a band records one | `references/session.md` |
 
 ## Verification
 
