@@ -19,6 +19,12 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: v
 body { min-height: 100dvh; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* It handles like a native app: pages scroll, but nothing zooms on a pinch or a double
+   tap, the page does not bounce past its ends, and a long press on a control selects no
+   text. */
+* { touch-action: pan-x pan-y; }
+html, body { overscroll-behavior: none; }
+button, a, .badge { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button:disabled { opacity: 0.5; cursor: default; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 a { color: inherit; text-decoration: none; }
@@ -152,7 +158,7 @@ body.full .status { display: none; } /* the session shows what is waiting in its
 
 /* ---- A session's performed sets, editable. ---- */
 .done-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.7fr) 40px; gap: 6px; align-items: center; }
-.done-row input { width: 100%; min-width: 0; height: 38px; padding: 0 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; }
+.done-row input { width: 100%; min-width: 0; height: 38px; padding: 0 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }
 .done-row .n { font-size: 13px; color: var(--muted); text-align: center; }
 .done-row.head { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
 .done-row.head span { text-align: center; }

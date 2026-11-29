@@ -71,6 +71,8 @@ api.onChange(showStatus);
 showStatus(api.status());
 
 document.addEventListener('input', (event) => { if (event.target.tagName === 'TEXTAREA') fit(event.target); });
+// Safari zooms on a pinch whatever the viewport says; this stops it.
+document.addEventListener('gesturestart', (event) => event.preventDefault());
 // Leaving a screen with unsaved edits asks first; staying puts the address back.
 const unsaved = () => !!(leave.dirty && leave.dirty());
 window.addEventListener('hashchange', () => {
