@@ -3,6 +3,24 @@
 Why fitbot is built the way it is. Newest first. Each entry says what was decided, why,
 and what was rejected.
 
+## 2026-11-29: Today's plan is the agent's, written when asked for
+
+**Decided.** Choosing a day's exercises, sets, reps and loads from the person's goal and
+history is the agent's work (skill `strength-training`). It happens when the person asks
+the agent for their next workout: the agent starts the session with its own
+`prescribed_sets`, leaving out a load it has no comparable history for and saying so,
+and hands over the link. The web app suggests nothing of its own: it shows each set's
+plan, note and what was done last time. A session started in the app still copies the
+workout's plan.
+
+**Why.** A target weight is a judgement (principles, 1), and the plan should reflect
+the day it is trained. Asking for the link is a moment that already exists, so it needs
+no trigger, no new table and no connection from the app to the agent.
+
+**Rejected.** Planning ahead of time (stale by the workout, and a new concept for a
+planned session); the app waking the agent when a session starts; a progression rule
+in the app.
+
 ## 2026-11-28: A web app for training, over REST; no MCP App
 
 **Decided.** An optional web app, `fitbot-web`, does everything about strength training
