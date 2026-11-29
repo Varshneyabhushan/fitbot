@@ -304,7 +304,12 @@ export function sessionScreen(root, id) {
     render();
   }
 
+  // Edits still waiting for the pause after typing are queued now: before the session
+  // ends, so what the agent reads then is final, and before the screen closes.
+  function saveNow() { saveTimers.forEach((t) => { clearTimeout(t.timer); t.save(); }); }
+
   function finish() {
+    saveNow();
     const now = new Date();
     api.queue('PATCH', '/api/sessions/' + id, { end_time: now.toISOString(), end_offset: offset(now) }, { meta: { session: id, kind: 'finish' } });
     S.ended = true; S.end = now.getTime(); ui.phase = 'ended'; ui.mode = 'overview';
@@ -652,8 +657,7 @@ export function sessionScreen(root, id) {
   return function close() {
     alive = false;
     clearInterval(timerId);
-    // Edits still waiting for the pause after typing are queued now rather than lost.
-    saveTimers.forEach((t) => { clearTimeout(t.timer); t.save(); });
+    saveNow();
     root.removeEventListener('click', onClick);
     root.removeEventListener('submit', onSubmit);
     root.removeEventListener('input', onInput);
