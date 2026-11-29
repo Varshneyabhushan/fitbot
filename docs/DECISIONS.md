@@ -3,6 +3,24 @@
 Why fitbot is built the way it is. Newest first. Each entry says what was decided, why,
 and what was rejected.
 
+## 2026-11-29: The web app tells the agent when a session is finished
+
+**Decided.** When a session is ended through the web app, `fitbot-web` sends a signed
+POST to a Hermes webhook on the same machine, which starts a "session debrief" check-in.
+It names the session; the agent reads it with its tools. Optional, set up by
+`install.sh --session-webhook`, with the secret Hermes generates.
+
+**Why.** The person expects the agent to hear at once. The secret is there because
+sharing a machine does not make a caller `fitbot-web`: any program on it can reach a
+local port, and a request here starts an agent that has tools. The webhook starts a cron
+job rather than a run of its own because Hermes gives webhook runs only web and vision
+tools, and the job has the check-ins' tools, delivery and skills.
+
+**Rejected.** A cron monitor (no secret or connection, but up to a minute's delay); an
+unauthenticated webhook on localhost (Hermes allows it for testing only); sending the
+session's contents (a second copy of what the agent can read, cut short by Hermes's
+prompt limits).
+
 ## 2026-11-29: Today's plan is the agent's, written when asked for
 
 **Decided.** Choosing a day's exercises, sets, reps and loads from the person's goal and

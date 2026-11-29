@@ -299,6 +299,15 @@ It serves two things:
   a service worker keeps the pages, so it opens without signal. Like a native app, it
   does not zoom on a pinch or a double tap.
 
+The app can tell the agent that a session was finished (`install.sh --session-webhook`).
+When a write through the REST API ends a session that was open, `fitbot-web` posts its
+id and end, in the background, to a Hermes webhook on `127.0.0.1`
+(`integrations/session_webhook.py`), signed with the route's secret, which only root and
+`fitbot-web` hold on fitbot's side. The route starts the check-in "session debrief",
+which reads the session and messages the person; a cron job's run has the tools a
+check-in has, where a webhook's own run has only web and vision tools. The write never
+waits on this or fails with it.
+
 The agent can hand over a session's link. `install.sh --web-url URL` keeps the address
 the person opens the app at in `/etc/fitbot/web.conf` (readable by all, like the rest of
 `/etc/fitbot`), `config.web_url()` reads it, and `fitbot-mcp`'s composition root adds

@@ -61,6 +61,22 @@ The address and the link are kept in `/etc/fitbot/web.conf`; later upgrades keep
 remove it: `systemctl disable --now fitbot-web.service`, then delete
 `/etc/fitbot/web.conf`.
 
+### Telling the agent about finished sessions
+
+`install.sh --session-webhook` makes the web app tell the agent when a session is
+finished, so it sends a debrief at once. Name the profile that talks to the person if it
+is not `fitbot` (`--webhook-profile default`), and the port if 8644 is taken
+(`--session-webhook 8645`). It enables that profile's Hermes webhook on `127.0.0.1`,
+adds the route `fitbot-session`, which starts the check-in "session debrief", and gives
+the web app the secret Hermes generated for it. Then restart that profile's gateway; a
+gateway serving several profiles takes the webhook in its default profile. That profile
+needs fitbot's skills and tools, and a `--deliver` target (or its own) for the message.
+
+If the gateway cannot be reached, the web app retries for a few minutes, then logs it
+(`journalctl -u fitbot-web`); the session is saved either way. To turn it off, delete
+`/etc/fitbot/web-webhook.conf`, restart `fitbot-web`, and run
+`hermes webhook remove fitbot-session` for that profile.
+
 ## Enable WHOOP
 
 1. Register an app in WHOOP's developer dashboard, with a redirect URI (it need not

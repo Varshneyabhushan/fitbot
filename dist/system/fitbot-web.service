@@ -10,6 +10,8 @@ SupplementaryGroups=fitbot_ingest fitbot_read
 UMask=0077
 # FITBOT_WEB_LISTEN=host:port, when not 127.0.0.1:8793; kept by install.sh across upgrades.
 EnvironmentFile=-/etc/fitbot/web.conf
+# The agent's webhook and its secret, written by install.sh --session-webhook; root's alone.
+EnvironmentFile=-/etc/fitbot/web-webhook.conf
 ExecStart=/usr/bin/python3 /opt/fitbot/bin/fitbot-web
 Restart=always
 RestartSec=5

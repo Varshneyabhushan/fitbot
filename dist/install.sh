@@ -4,6 +4,7 @@
 #   sudo ./install.sh --agent-user NAME [--hermes /usr/local/bin/hermes]
 #                     [--hermes-home DIR] [--hermes-runtime-dir DIR]
 #                     [--deliver PLATFORM:CHAT_ID] [--web [HOST:PORT]] [--web-url URL]
+#                     [--session-webhook [PORT]] [--webhook-profile NAME]
 #
 # --deliver is where the check-ins send their messages. It is kept in
 # /etc/fitbot/agent.conf and applied after every profile update, because an update
@@ -16,6 +17,13 @@
 #
 # --web-url is where the person opens it (https://host[:port]), kept in the same file;
 # with it, the agent's tools give the link to a session. It installs the web app too.
+#
+# --session-webhook makes the web app tell the agent when a session is finished: it enables
+# the Hermes webhook of the profile that talks to the person (--webhook-profile, `fitbot`
+# unless given) on 127.0.0.1:PORT (8644 unless given), adds a route there that starts the
+# check-in "session debrief", and gives the web app the route's secret, which Hermes
+# generates, in /etc/fitbot/web-webhook.conf (root only). Kept across upgrades. Restart
+# that profile's gateway afterwards.
 #
 # Safe to run again: that is the upgrade. It installs the core root-owned in /opt/fitbot,
 # creates the OS users and directories, starts the data service, and installs (or
@@ -33,6 +41,8 @@ RUNTIME_DIR=""
 DELIVER=""
 WEB=""
 WEB_URL=""
+HOOK_PORT=""
+HOOK_PROFILE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -44,7 +54,10 @@ while [ $# -gt 0 ]; do
     --web)
       if [ $# -gt 1 ] && [[ "$2" != --* ]]; then WEB="$2"; shift 2; else WEB=127.0.0.1:8793; shift; fi ;;
     --web-url) WEB_URL="${2%/}"; shift 2 ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    --session-webhook)
+      if [ $# -gt 1 ] && [[ "$2" != --* ]]; then HOOK_PORT="$2"; shift 2; else HOOK_PORT=8644; shift; fi ;;
+    --webhook-profile) HOOK_PROFILE="$2"; shift 2 ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -186,13 +199,64 @@ elif [ -f /etc/fitbot/agent.conf ]; then
   DELIVER="$(sed -n 's/^DELIVER=//p' /etc/fitbot/agent.conf)"
 fi
 if [ -n "$DELIVER" ]; then
-  for job in fitbot-morning fitbot-workout fitbot-nap fitbot-sources; do
+  for job in fitbot-morning fitbot-workout fitbot-nap fitbot-session fitbot-sources; do
     as_agent "$HERMES" -p fitbot cron edit "$job" --deliver "$DELIVER" >/dev/null
   done
   echo "check-ins deliver to $DELIVER"
 fi
 if [ ! -f "$PROFILE_DIR/SOUL.md" ]; then
   install -o "$AGENT_USER" -g "$AGENT_GROUP" -m 0600 "$PREFIX/profile/SOUL.md" "$PROFILE_DIR/SOUL.md"
+fi
+
+echo "== telling the agent about finished sessions (optional)"
+HOOK_CONF=/etc/fitbot/web-webhook.conf
+kept() { sed -n "s/^$1=//p" "$HOOK_CONF" 2>/dev/null || true; }
+if [ -n "$HOOK_PORT$HOOK_PROFILE" ] || [ -f "$HOOK_CONF" ]; then
+  [ -f /etc/fitbot/web.conf ] || die "--session-webhook needs the web app (pass --web)"
+  old_port="$(kept FITBOT_SESSION_WEBHOOK_URL | sed -n 's|^http://127\.0\.0\.1:\([0-9]*\)/.*|\1|p')"
+  HOOK_PORT="${HOOK_PORT:-${old_port:-8644}}"
+  HOOK_PROFILE="${HOOK_PROFILE:-$(kept FITBOT_SESSION_WEBHOOK_PROFILE)}"
+  HOOK_PROFILE="${HOOK_PROFILE:-fitbot}"
+  [[ "$HOOK_PORT" =~ ^[0-9]+$ ]] || die "--session-webhook takes a port, not $HOOK_PORT"
+  [[ "$HOOK_PROFILE" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "not a profile name: $HOOK_PROFILE"
+  if [ "$HOOK_PROFILE" = default ]; then hook_home="$HERMES_HOME"
+  else hook_home="$HERMES_HOME/profiles/$HOOK_PROFILE"; fi
+  [ -d "$hook_home" ] || die "no such Hermes profile: $HOOK_PROFILE"
+  hook() { as_agent "$HERMES" -p "$HOOK_PROFILE" "$@"; }
+  hook config set platforms.webhook.enabled true >/dev/null
+  hook config set platforms.webhook.extra.host 127.0.0.1 >/dev/null  # this machine only
+  hook config set platforms.webhook.extra.port "$HOOK_PORT" >/dev/null
+  # The check-in the route starts. The profile fitbot ships it; another profile gets a
+  # copy of the shipped one.
+  job="session debrief"
+  prompt="$(/usr/bin/python3 -I -c 'import json, sys
+print(next(j["prompt"] for j in json.load(open(sys.argv[1]))["jobs"] if j["id"] == "fitbot-session"))' \
+    "$PREFIX/profile/cron/jobs.json")"
+  if [ "$HOOK_PROFILE" != fitbot ]; then
+    if as_agent /usr/bin/python3 -I -c 'import json, sys
+sys.exit(0 if any(j.get("name") == sys.argv[2] for j in json.load(open(sys.argv[1]))["jobs"]) else 1)' \
+        "$hook_home/cron/jobs.json" "$job" 2>/dev/null; then
+      hook cron edit "$job" --prompt "$prompt" >/dev/null
+    else
+      hook cron create '0 4 1 1 *' "$prompt" --name "$job" --deliver all --no-wrap-response >/dev/null
+    fi
+  fi
+  [ -z "$DELIVER" ] || hook cron edit "$job" --deliver "$DELIVER" >/dev/null
+  hook cron resume "$job" >/dev/null  # a paused job ignores its webhook
+  hook webhook subscribe fitbot-session --cron-job "$job" \
+    --prompt 'The person finished training session {session_id} in the web app at {end_time}.' >/dev/null
+  secret="$(as_agent /usr/bin/python3 -I -c 'import json, sys
+print(json.load(open(sys.argv[1]))["fitbot-session"]["secret"])' "$hook_home/webhook_subscriptions.json")"
+  [[ "$secret" =~ ^[A-Za-z0-9_-]{20,}$ ]] || die "Hermes gave no usable webhook secret"
+  ( umask 077
+    printf 'FITBOT_SESSION_WEBHOOK_URL=http://127.0.0.1:%s/webhooks/fitbot-session\n' "$HOOK_PORT"
+    printf 'FITBOT_SESSION_WEBHOOK_SECRET=%s\n' "$secret"
+    printf 'FITBOT_SESSION_WEBHOOK_PROFILE=%s\n' "$HOOK_PROFILE" ) > "$HOOK_CONF"
+  chmod 0600 "$HOOK_CONF"
+  systemctl restart fitbot-web.service
+  echo "finished sessions go to the profile $HOOK_PROFILE; restart its gateway to start its webhook"
+else
+  echo "not set up (pass --session-webhook to set it up)"
 fi
 
 echo
