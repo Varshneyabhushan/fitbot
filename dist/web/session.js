@@ -1,7 +1,8 @@
 // The session screen: an overview of set chips and a focus mode that goes set by set.
-// Start counts the working time and End set logs the set; Log records a set as it stands,
-// done without the timer. Either way the rest starts, counts down, then past zero (with a beep) until the
-// next set. Every write goes through the outbox, so a set is never lost for want of
+// Start counts the working time, with the set's load and reps open to change until End set
+// logs it; Log records a set as it stands, done without the timer. Either way the screen
+// turns to the rest timer, which counts down, then past zero (with a beep) until the next
+// set. Every write goes through the outbox, so a set is never lost for want of
 // signal; reopened, the screen rebuilds from the session, from what is still waiting to be
 // sent, and from the sets added on this phone that nothing has been logged in yet.
 
@@ -181,15 +182,18 @@ export function sessionScreen(root, id) {
       } catch (err) { /* offline, or never done: what was kept, if anything */ }
     }
     if (!alive || !S) return;
+    const busy = typing();
     for (const s of S.slots) {
-      if (s.done) continue;
+      if (s.done || (busy && s.index === ui.sel)) continue; // not under the person's fingers
       const l = lastFor(s);
       if (!l) continue;
       if (s.load == null && s.planLoad == null && l.load != null) s.load = l.load;
       if (s.reps == null && l.reps != null) s.reps = l.reps;
     }
-    render();
+    if (!busy) render();
   }
+
+  function typing() { const a = document.activeElement; return !!(a && a.tagName === 'INPUT' && root.contains(a)); }
 
   // The set in the same place last time: same side, warm-up or not, nth of its kind.
   function lastFor(slot) {
@@ -226,7 +230,8 @@ export function sessionScreen(root, id) {
     ui.last = slot.index; ui.need = null;
     if (next != null) ui.sel = next;
     ui.phase = next == null ? 'finished' : 'rest';
-    ui.restStart = now; ui.restPlan = slot.restMs; ui.alerted = false;
+    ui.restStart = now; ui.restPlan = slot.restMs; ui.alerted = false; ui.mode = 'focus';
+    if (document.activeElement) document.activeElement.blur(); // the keyboard goes with the set
     render();
   }
 
@@ -239,10 +244,10 @@ export function sessionScreen(root, id) {
 
   function setPath(slot) { const real = api.resolved(slot.performedId); return '/api/sets/' + (real != null ? real : slot.performedId); }
 
+  // A set's load or reps. One already logged is saved after a pause in the changes.
   function change(slot, field, value) {
     slot[field] = value;
     if (field === 'reps' && value != null && ui.need === slot.index) ui.need = null;
-    render();
     if (!slot.performedId) return;
     const pending = () => {
       saveTimers.delete(slot);
@@ -260,6 +265,7 @@ export function sessionScreen(root, id) {
     let value = Math.round((cur + sign * stepOf(slot, field)) * 100) / 100;
     if (field === 'reps') value = Math.max(0, value);
     change(slot, field, value);
+    render();
   }
 
   // A logged set goes back to being open. The rest after it goes too.
@@ -365,6 +371,12 @@ export function sessionScreen(root, id) {
     return [s.planReps || s.planLoad != null ? 'Plan ' + setWords(s.planLoad, s.planReps || null) : '', l ? 'Last ' + setWords(l.load, l.reps) : ''].filter(Boolean).join(' · ');
   }
 
+  const chipText = (s) => (s.load == null && s.reps == null && s.workMs ? clock(s.workMs) : setLabel(s.load, s.reps));
+  function chipLabel(s) {
+    const waiting = s.done && typeof s.performedId === 'string' && api.resolved(s.performedId) == null;
+    return s.exercise + ' ' + slotName(s) + ', ' + (s.done ? (waiting ? 'waiting to send' : 'done') : S.ended ? 'not done' : 'to do') + ', ' + setWords(s.load, s.reps);
+  }
+
   function chipsView() {
     return S.groups.map((g, gi) => {
       const selected = S.slots[ui.sel] && S.slots[ui.sel].group === g;
@@ -375,9 +387,8 @@ export function sessionScreen(root, id) {
           const waiting = s.done && typeof s.performedId === 'string' && api.resolved(s.performedId) == null;
           const live = s.index === ui.sel && ui.phase === 'working';
           const cls = 'chip' + (s.done ? (waiting ? ' waiting' : ' done') : (S.ended ? ' skipped' : '')) + (s.index === ui.sel ? ' sel' : '') + (live ? ' live' : '');
-          const label = esc(s.exercise) + ' ' + slotName(s) + ', ' + (s.done ? (waiting ? 'waiting to send' : 'done') : S.ended ? 'not done' : 'to do') + ', ' + setWords(s.load, s.reps);
-          return '<button type="button" class="' + cls + '" data-act="pick" data-slot="' + s.index + '" aria-pressed="' + (s.index === ui.sel) + '" aria-label="' + label +
-            '"><b class="num">' + (s.load == null && s.reps == null && s.workMs ? clock(s.workMs) : setLabel(s.load, s.reps)) + '</b><span class="num">' + s.label + (s.workMs ? ' · ' + clock(s.workMs) : '') + '</span></button>';
+          return '<button type="button" class="' + cls + '" data-act="pick" data-slot="' + s.index + '" aria-pressed="' + (s.index === ui.sel) + '" aria-label="' + esc(chipLabel(s)) +
+            '"><b class="num">' + chipText(s) + '</b><span class="num">' + s.label + (s.workMs ? ' · ' + clock(s.workMs) : '') + '</span></button>';
         }).join('') + (S.ended ? '' : '<button type="button" class="chip add" data-act="add-set" data-group="' + gi + '" aria-label="Another set of ' + esc(g.name) + '">+</button>') +
         '</div></section>';
     }).join('');
@@ -402,13 +413,13 @@ export function sessionScreen(root, id) {
       '<button type="button" class="btn" data-act="reopen">Reopen</button></div></section>';
   }
 
-  function stepper(slot, field, unit, where) {
+  function stepper(slot, field, unit) {
     const value = slot[field] == null ? '' : slot[field];
     const name = field === 'load' ? 'load' : 'reps';
     const need = field === 'reps' && ui.need === slot.index;
-    return '<div class="stepper' + (need ? ' need' : '') + '"><button type="button" data-act="step" data-where="' + where + '" data-field="' + field + '" data-d="-1" aria-label="Less ' + name + '">−</button>' +
-      '<label><input class="num" inputmode="decimal" data-where="' + where + '" data-field="' + field + '" value="' + value + '" aria-label="' + name + '"' + (need ? ' aria-invalid="true"' : '') + '><small>' + unit + '</small></label>' +
-      '<button type="button" data-act="step" data-where="' + where + '" data-field="' + field + '" data-d="1" aria-label="More ' + name + '">+</button></div>';
+    return '<div class="stepper' + (need ? ' need' : '') + '"><button type="button" data-act="step" data-field="' + field + '" data-d="-1" aria-label="Less ' + name + '">−</button>' +
+      '<label><input class="num" inputmode="decimal" data-field="' + field + '" value="' + value + '" aria-label="' + name + '"' + (need ? ' aria-invalid="true"' : '') + '><small>' + unit + '</small></label>' +
+      '<button type="button" data-act="step" data-field="' + field + '" data-d="1" aria-label="More ' + name + '">+</button></div>';
   }
 
   function headView(right) {
@@ -431,7 +442,7 @@ export function sessionScreen(root, id) {
       (line ? '<div class="sub num">' + esc(line) + '</div>' : '') + justLogged() +
       (!s.planned && !s.done && !S.ended ? '<button type="button" class="link small-link" data-act="remove">Remove this set</button>' : '') + '</div>' + clockHtml + '</div>' +
       (ui.need === s.index ? '<div class="need-note" role="alert">Enter the reps first.</div>' : '') +
-      '<div class="row">' + stepper(s, 'load', 'kg', 'sel') + stepper(s, 'reps', 'reps', 'sel') + '</div>' +
+      '<div class="row">' + stepper(s, 'load', 'kg') + stepper(s, 'reps', 'reps') + '</div>' +
       '<div class="row">' + actions + '</div></div>';
   }
 
@@ -458,24 +469,28 @@ export function sessionScreen(root, id) {
       '<div class="bar"><div style="width:' + (100 * done / Math.max(1, S.slots.length)) + '%"></div></div>' + errorView();
     const setText = (s.label === 'W' ? 'Warm-up' : 'Set ' + s.label) + ' · ' + (s.group.slots.indexOf(s) + 1) + ' of ' + s.group.slots.length;
     const stage = (body, actions, center) => '<div class="view">' + head + '<main class="stage"><div class="stage-body' + (center ? ' center' : '') + '">' + body + '</div><div class="actions">' + actions + '</div></main></div>';
+    const line = planLine(s);
+    // The set in hand: what it is, and its load and reps, open to change.
+    const current = '<div class="title"><span class="muted" style="font-size:13px">' + setText + '</span><h1>' + esc(s.exercise) + '</h1>' +
+      (line ? '<span class="muted num" style="font-size:14px">' + esc(line) + '</span>' : '') +
+      (ui.phase !== 'working' && resting() ? '<span class="num rest-line"><span data-tick="restlabel">Rest</span> <span data-tick="rest"></span></span>' : '') + '</div>' +
+      (ui.need === s.index ? '<div class="need-note" role="alert">Enter the reps first.</div>' : '') +
+      '<div class="pair">' + tile(s, 'load', 'kg') + tile(s, 'reps', 'reps') + '</div>';
     if (ui.phase === 'working') {
-      return stage('<div class="title" style="align-items:center"><span class="muted" style="font-size:13px">' + setText + '</span><h1 style="font-size:24px">' + esc(s.exercise) +
-        '</h1><span class="muted num">' + setWords(s.load, s.reps) + '</span></div>' +
-        '<div class="ring"><svg width="240" height="240" viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="110" fill="none" stroke="var(--accent)" stroke-width="8"></circle></svg>' +
-        '<div class="ring-in"><span class="cap">Working</span><span class="clock num" data-tick="work" role="timer"></span></div></div>',
+      return stage(current + '<div class="working"><span class="cap">Working</span><span class="clock num" data-tick="work" role="timer"></span></div>',
         '<button type="button" class="plain big-h" data-act="stop">Cancel</button><button type="button" class="big strong-bg" data-act="end">End set</button>', true);
     }
     if (ui.phase === 'rest' && resting()) {
       const last = S.slots[ui.last];
-      return stage('<div class="ring"><svg width="240" height="240" viewBox="0 0 240 240" aria-hidden="true">' +
+      return stage('<div class="ring"><svg viewBox="0 0 240 240" aria-hidden="true">' +
         '<circle cx="120" cy="120" r="110" fill="none" stroke="var(--line)" stroke-width="8"></circle>' +
         '<circle data-tick="ring" cx="120" cy="120" r="110" fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round" stroke-dasharray="691.15" stroke-dashoffset="0" transform="rotate(-90 120 120)"></circle></svg>' +
         '<div class="ring-in"><span class="cap" data-tick="restlabel" aria-live="assertive">Rest</span><span class="clock num" data-tick="rest" role="timer"></span><span class="muted num" style="font-size:13px">' +
         (ui.restPlan ? 'of ' + clock(ui.restPlan) : 'no rest planned') + '</span></div></div>' +
-        (last ? '<div class="logged"><div class="panel-head"><span class="muted">Logged · ' + esc(last.exercise) + ' ' + slotName(last) + '</span><span class="muted num">' +
-          (last.workMs ? clock(last.workMs) + ' working' : '') + '</span></div><div class="row">' + stepper(last, 'load', 'kg', 'last') + stepper(last, 'reps', 'reps', 'last') + '</div></div>' : '') +
+        (last ? '<button type="button" class="logged" data-act="edit-last"><span class="grow num">✓ ' + esc(last.exercise) + ' ' + slotName(last) + ' · ' + esc(setWords(last.load, last.reps)) +
+          (last.workMs ? ' · ' + clock(last.workMs) : '') + '</span><span class="link">Edit</span></button>' : '') +
         '<div class="panel-head" style="font-size:14px;width:100%"><span><span class="muted">Next ·</span> ' + esc(s.exercise) + ' ' + slotName(s) + '</span><span class="muted num">' + esc(setWords(s.load, s.reps)) + '</span></div>',
-        (ui.restPlan ? '<button type="button" class="plain big-h" data-act="more">+30s</button>' : '') + '<button type="button" class="big accent-bg" data-act="next">Next set</button>', false);
+        (ui.restPlan ? '<button type="button" class="plain big-h" data-act="more">+30s</button>' : '') + '<button type="button" class="big accent-bg" data-act="next">Next set</button>', true);
     }
     if (ui.phase === 'finished' || ui.phase === 'ended') {
       let work = 0; S.slots.forEach((x) => { work += x.workMs || 0; });
@@ -485,12 +500,7 @@ export function sessionScreen(root, id) {
           : '<button type="button" class="big strong-bg" data-act="overview">Overview</button>'), true);
     }
     const upcoming = S.slots.filter((x) => !x.done && x.index !== s.index).slice(0, 3);
-    const line = planLine(s);
-    return stage('<div class="title"><span class="muted" style="font-size:13px">' + setText + '</span><h1>' + esc(s.exercise) + '</h1>' +
-      (line ? '<span class="muted num" style="font-size:14px">' + esc(line) + '</span>' : '') +
-      (resting() ? '<span class="num rest-line"><span data-tick="restlabel">Rest</span> <span data-tick="rest"></span></span>' : '') + '</div>' +
-      (ui.need === s.index ? '<div class="need-note" role="alert">Enter the reps first.</div>' : '') +
-      '<div class="pair">' + tile(s, 'load', 'kg') + tile(s, 'reps', 'reps') + '</div>' +
+    return stage(current +
       (upcoming.length ? '<div class="next"><span class="cap" style="padding-bottom:6px">Next</span>' + upcoming.map((u) =>
         '<div><span>' + esc(u.exercise) + ' <span class="muted">· ' + u.label + '</span></span><span class="muted num">' + esc(setWords(u.load, u.reps)) + '</span></div>').join('') + '</div>' : ''),
       '<button type="button" class="plain big-h" data-act="log">Log</button><button type="button" class="big accent-bg" data-act="start">Start</button>', false);
@@ -500,9 +510,9 @@ export function sessionScreen(root, id) {
     const value = s[field] == null ? '' : s[field];
     const need = field === 'reps' && ui.need === s.index;
     return '<div class="tile' + (need ? ' need' : '') + '"><span class="cap">' + cap + '</span>' +
-      '<input class="num" inputmode="decimal" data-where="sel" data-field="' + field + '" value="' + value + '" aria-label="' + cap + '"' + (need ? ' aria-invalid="true"' : '') + '>' +
-      '<div class="tile-row"><button type="button" data-act="step" data-where="sel" data-field="' + field + '" data-d="-1" aria-label="Less ' + cap + '">−</button>' +
-      '<button type="button" data-act="step" data-where="sel" data-field="' + field + '" data-d="1" aria-label="More ' + cap + '">+</button></div></div>';
+      '<input class="num" inputmode="decimal" data-field="' + field + '" value="' + value + '" aria-label="' + cap + '"' + (need ? ' aria-invalid="true"' : '') + '>' +
+      '<div class="tile-row"><button type="button" data-act="step" data-field="' + field + '" data-d="-1" aria-label="Less ' + cap + '">−</button>' +
+      '<button type="button" data-act="step" data-field="' + field + '" data-d="1" aria-label="More ' + cap + '">+</button></div></div>';
   }
 
   function errorView() {
@@ -548,15 +558,13 @@ export function sessionScreen(root, id) {
   function release() { if (lock) { lock.release().catch(() => {}); lock = null; } }
   const onVisible = () => { if (!document.hidden) wake(); };
 
-  const slotFor = (where) => (where === 'last' ? S.slots[ui.last] : S.slots[ui.sel]);
-
   function onClick(event) {
     unlockAudio();
     const el = event.target.closest('[data-act]');
     if (!el || !S) return;
     const act = el.getAttribute('data-act');
     if (act === 'pick') { if (ui.phase !== 'working') { ui.sel = Number(el.getAttribute('data-slot')); ui.need = null; render(); } }
-    else if (act === 'step') { const s = slotFor(el.getAttribute('data-where')); if (s) step(s, el.getAttribute('data-field'), Number(el.getAttribute('data-d'))); }
+    else if (act === 'step') { const s = S.slots[ui.sel]; if (s) step(s, el.getAttribute('data-field'), Number(el.getAttribute('data-d'))); }
     else if (act === 'start') start();
     else if (act === 'stop') stopTiming();
     else if (act === 'flush') api.flush();
@@ -569,7 +577,13 @@ export function sessionScreen(root, id) {
     else if (act === 'finish') { if (nextOpen(-1) == null || armed(el, 'Tap again to finish')) finish(); }
     else if (act === 'reopen') reopen();
     else if (act === 'discard') { if (armed(el, 'Tap again to discard')) discard(); }
-    else if (act === 'focus') { ui.mode = 'focus'; render(); }
+    else if (act === 'focus') {
+      // Focus is on a set still to do, not a logged one picked in the overview.
+      const open = nextOpen(ui.last != null ? ui.last : -1);
+      if (ui.phase !== 'working' && S.slots[ui.sel].done && open != null) ui.sel = open;
+      ui.mode = 'focus'; render();
+    }
+    else if (act === 'edit-last') { ui.sel = ui.last; ui.mode = 'overview'; render(); }
     else if (act === 'overview') { ui.mode = 'overview'; render(); }
     else if (act === 'dismiss') { ui.error = null; api.clearError(); render(); }
     else if (act === 'add-set') addSet(S.groups[Number(el.getAttribute('data-group'))]);
@@ -586,18 +600,39 @@ export function sessionScreen(root, id) {
     document.activeElement && document.activeElement.blur();
     addExercise(name);
   }
+  const typed = (el) => {
+    const raw = el.value.trim().replace('−', '-').replace(',', '.');
+    return raw === '' ? null : Number(raw);
+  };
+  // Typing counts at once, so End set saves what is on the screen. Nothing is redrawn: a
+  // redraw here would take the field, or the button about to be tapped, from under the
+  // person's finger.
+  function onInput(event) {
+    const el = event.target;
+    if (!el.matches('input[data-field]') || !S) return;
+    const s = S.slots[ui.sel], value = typed(el);
+    if (!s || (value != null && !isFinite(value))) return;
+    const needed = ui.need === s.index;
+    change(s, el.getAttribute('data-field'), value);
+    if (needed && ui.need == null) {
+      root.querySelectorAll('.need').forEach((x) => x.classList.remove('need'));
+      root.querySelectorAll('.need-note').forEach((x) => x.remove());
+      el.removeAttribute('aria-invalid');
+    }
+    const chip = root.querySelector('.chip[data-slot="' + s.index + '"]');
+    if (chip) { chip.querySelector('b').textContent = chipText(s); chip.setAttribute('aria-label', chipLabel(s)); }
+  }
+  // Leaving a field: what could not be read gives way to the value kept.
   function onChange(event) {
     const el = event.target;
     if (!el.matches('input[data-field]') || !S) return;
-    const s = slotFor(el.getAttribute('data-where'));
-    const raw = el.value.trim().replace('−', '-').replace(',', '.');
-    const value = raw === '' ? null : Number(raw);
-    if (!s || (value != null && !isFinite(value))) { render(); return; }
-    change(s, el.getAttribute('data-field'), value);
+    const s = S.slots[ui.sel], value = typed(el);
+    if (s && value != null && !isFinite(value)) el.value = s[el.getAttribute('data-field')] ?? '';
   }
 
   root.addEventListener('click', onClick);
   root.addEventListener('submit', onSubmit);
+  root.addEventListener('input', onInput);
   root.addEventListener('change', onChange);
   document.addEventListener('visibilitychange', onVisible);
   // Redraw when a set has been sent (its chip stops waiting), unless that would take a
@@ -617,6 +652,7 @@ export function sessionScreen(root, id) {
     saveTimers.forEach((t) => { clearTimeout(t.timer); t.save(); });
     root.removeEventListener('click', onClick);
     root.removeEventListener('submit', onSubmit);
+    root.removeEventListener('input', onInput);
     root.removeEventListener('change', onChange);
     document.removeEventListener('visibilitychange', onVisible);
     stopListening();

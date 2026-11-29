@@ -322,12 +322,13 @@ host's, so it lives in the host's settings, never in the build; without it there
 | `POST /api/sessions/{id}/sets` | `log_set` |
 | `PATCH /api/sets/{id}` · `DELETE` | `update_set` · `delete_set` |
 
-The session screen is the page designed for the session: an overview of set chips and
-a focus mode that goes set by set. Start counts the working time, End logs the set
-(with its `duration_ms` and `time`) and starts the rest, which counts down and then past
-zero until the next Start. A set can be corrected while resting, and Finish ends the
-session. Reopened, it rebuilds from `get_session`, the rest still running from the last
-set's end.
+The session screen is the page designed for the session: an overview of set chips and a
+focus mode that goes set by set. Start counts the working time, with the set's load and
+reps open to change; End logs the set as it then reads (with its `duration_ms` and
+`time`) and turns the screen to the rest timer, which counts down and then past zero
+until the next Start. The set just logged shows as one line, which opens it in the
+overview to be corrected, and Finish ends the session. Reopened, it rebuilds from
+`get_session`, the rest still running from the last set's end.
 
 The gym may have no signal, so the app's writes go through a queue kept on the phone:
 each is sent in order, and one that cannot be sent waits and is retried until it is,
