@@ -75,6 +75,15 @@ def web_url() -> str | None:
     return raw if WEB_URL.match(raw) else None
 
 
+def session_webhook() -> tuple[str, str] | None:
+    """The agent's webhook for a finished session, as (URL, secret): $FITBOT_SESSION_
+    WEBHOOK_URL and _SECRET, which install.sh --session-webhook gives fitbot-web. None
+    without both, and then nothing is sent."""
+    url = os.environ.get("FITBOT_SESSION_WEBHOOK_URL", "").strip()
+    secret = os.environ.get("FITBOT_SESSION_WEBHOOK_SECRET", "").strip()
+    return (url, secret) if secret and WEB_URL.match(url) else None
+
+
 def _limit(low: int, high: int) -> Any:
     return field(metadata={"low": low, "high": high})
 

@@ -14,7 +14,7 @@ import support_db
 
 from fitbot.adapters import http_api, mcp_server
 from fitbot.adapters.socket_server import Dispatcher, serve
-from fitbot.apps.web import build_api
+from fitbot.apps.web import announcing, build_api
 from fitbot.integrations.ingest import IngestClient
 
 JSON = {"Content-Type": "application/json"}
@@ -135,6 +135,26 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM training_session")
                          .fetchone()[0], 0)
         self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM program").fetchone()[0], 0)
+
+    def test_ending_an_open_session_announces_it_once(self):
+        told = []
+        client = IngestClient(self.socket_path)
+        self.api.send_op = announcing(lambda op, a: client.call(op, **a),
+                                      self.api.run_query, lambda *told_of: told.append(told_of))
+        session = self.ok("POST", "/api/sessions", {"start_time": "2026-11-28T06:00:00Z"})["id"]
+        self.ok("PATCH", f"/api/sessions/{session}", {"notes": "heavy"})
+        end = {"end_time": "2026-11-28T07:00:00Z"}
+        self.ok("PATCH", f"/api/sessions/{session}", end)
+        self.ok("PATCH", f"/api/sessions/{session}", end)  # sent again, or edited later
+        self.assertEqual(told, [(session, "2026-11-28T07:00:00Z")])
+        self.ok("PATCH", f"/api/sessions/{session}", {"end_time": None})  # reopened
+        self.ok("PATCH", f"/api/sessions/{session}", {"end_time": "2026-11-28T07:30:00Z"})
+        self.assertEqual(told[-1], (session, "2026-11-28T07:30:00Z"))
+        # A refused write announces nothing, and is refused as before.
+        self.assertEqual(self.send("PATCH", "/api/sessions/42", end)[0], 404)
+        other = self.ok("POST", "/api/sessions", {"start_time": "2026-11-29T06:00:00Z"})["id"]
+        self.assertEqual(self.send("PATCH", f"/api/sessions/{other}", end)[0], 400)
+        self.assertEqual(len(told), 2)
 
     def test_only_the_apps_files_are_served(self):
         self.assertEqual(self.api.page("/")[0].name, "index.html")
