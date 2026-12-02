@@ -50,8 +50,8 @@ Read the file for what they are asking before you act.
 | They | Read |
 |---|---|
 | want a program or a change to one | `references/program.md` |
-| ask for their next workout or its link, how a lift is progressing, or what to do next time | `references/next-workout.md` |
-| are training now, or tell you about a session they did; or a band records one | `references/session.md` |
+| ask for their next workout or its link, how a lift is progressing, or what to do next time; or the app says they started a session from a workout | `references/next-workout.md` |
+| are training now, are short on time or sore, tell you about a session they did, or finished one; or a band records one | `references/session.md` |
 
 ## Verification
 

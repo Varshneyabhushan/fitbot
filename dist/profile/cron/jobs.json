@@ -7,7 +7,7 @@
       "monitor_script": "fitbot_watch_morning.py",
       "deliver": "all",
       "wrap_response": false,
-      "prompt": "Use the health-data skill to read the person's data and your own records, and the training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A night's sleep and its morning readings have just arrived. If the run context is a \"Monitor Baseline (first run)\", it is setup, not news: reply exactly [SILENT]. Otherwise send a short morning message: how the night went against their own usual, what it suggests for today's plan, and one thing to focus on. Say what is missing rather than guessing."
+      "prompt": "Use the health-data skill to read the person's data and your own records, and the training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A night's sleep and its morning readings have just arrived. If the run context is a \"Monitor Baseline (first run)\", it is setup, not news: reply exactly [SILENT]. Otherwise send a short morning message that leads with what to do today and why: what the night suggests for today's plan (against their own usual), and one thing to focus on; if today's plan no longer fits, offer one that does. Say what is missing rather than guessing."
     },
     {
       "id": "fitbot-workout",
@@ -16,7 +16,7 @@
       "monitor_script": "fitbot_watch_workout.py",
       "deliver": "all",
       "wrap_response": false,
-      "prompt": "Use the health-data skill to read the person's data and your own records, and the training, strength-training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A workout has just been recorded. If the run context is a \"Monitor Baseline (first run)\", reply exactly [SILENT]. Otherwise send a brief debrief against their plan and their usual. If no training session is linked to it, link the one of the same time if there is one (list_sessions); if there is none, ask what was in it (exercises, sets, loads, how it felt) and log it with the strength-training tools, linked to this exercise_session."
+      "prompt": "Use the health-data skill to read the person's data and your own records, and the training, strength-training and nutrition skills for the coaching. The monitor output above says only which record is new; read its details yourself. A workout has just been recorded. If the run context is a \"Monitor Baseline (first run)\", reply exactly [SILENT]. Otherwise coach them on it briefly, as the training skill says (Coach, don't report): what it means for them and what to do next, with their plan and their usual as the reasons; if it was cut short or replaced a planned session, find out why rather than recording a miss. If no training session is linked to it, link the one of the same time if there is one (list_sessions); if there is none, ask what was in it (exercises, sets, loads, how it felt) and log it with the strength-training tools, linked to this exercise_session."
     },
     {
       "id": "fitbot-nap",
