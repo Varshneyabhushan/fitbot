@@ -71,8 +71,11 @@ api.onChange(showStatus);
 showStatus(api.status());
 
 document.addEventListener('input', (event) => { if (event.target.tagName === 'TEXTAREA') fit(event.target); });
-// Safari zooms on a pinch whatever the viewport says; this stops it.
-document.addEventListener('gesturestart', (event) => event.preventDefault());
+// A pinch that starts on a control is a slip of the hand, not a wish to zoom; Safari
+// ignores touch-action for it, so it is stopped here. A pinch anywhere else zooms, for
+// anyone who needs it larger.
+const CONTROLS = 'button, input, select, textarea, .tile, .stepper, .chips, .actions, .ring, .panel';
+document.addEventListener('gesturestart', (event) => { if (event.target.closest && event.target.closest(CONTROLS)) event.preventDefault(); });
 // Leaving a screen with unsaved edits asks first; staying puts the address back.
 const unsaved = () => !!(leave.dirty && leave.dirty());
 window.addEventListener('hashchange', () => {

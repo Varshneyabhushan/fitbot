@@ -19,10 +19,13 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: v
 body { min-height: 100dvh; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
-/* It handles like a native app: pages scroll, but nothing zooms on a pinch or a double
-   tap, the page does not bounce past its ends, and a long press on a control selects no
-   text. */
-* { touch-action: pan-x pan-y; }
+/* It handles like a native app: a double tap never zooms, a pinch that starts on a
+   control does not either (app.js stops it in Safari), the page does not bounce past its
+   ends, and a long press on a control selects no text. A pinch elsewhere still zooms:
+   anyone who needs the page larger can have it. Fields are at least 16px, so focusing one
+   does not zoom in. */
+* { touch-action: manipulation; }
+button, input, select, textarea, .tile, .stepper, .chips, .actions, .ring, .panel { touch-action: pan-x pan-y; }
 html, body { overscroll-behavior: none; }
 button, a, .badge { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button:disabled { opacity: 0.5; cursor: default; }

@@ -296,8 +296,9 @@ It serves two things:
   site open in the same browser cannot write.
 - **The app's pages** (`dist/web/`): plain HTML, CSS and JavaScript modules, no build
   step. It installs to the home screen and opens full screen (a web app manifest), and
-  a service worker keeps the pages, so it opens without signal. Like a native app, it
-  does not zoom on a pinch or a double tap.
+  a service worker keeps the pages, so it opens without signal. Like a native app, a
+  double tap never zooms it, nor does a pinch that starts on a control (a slip of the
+  hand mid-set); a pinch elsewhere does, for anyone who needs it larger.
 
 The app can tell the agent that a session was finished (`install.sh --session-webhook`).
 When a write through the REST API ends a session that was open, `fitbot-web` posts its
