@@ -206,6 +206,11 @@ if [ -n "$DELIVER" ]; then
   done
   echo "check-ins deliver to $DELIVER"
 fi
+# Scheduled messages arrive as the agent wrote them, without Hermes's "Cronjob Response"
+# header and footer: the check-ins say so themselves, and this makes it the default for
+# any job scheduled later. Set on every run, so an upgrade restores it.
+as_agent "$HERMES" -p fitbot config set cron.wrap_response false >/dev/null
+echo "scheduled messages are delivered plain (cron.wrap_response false)"
 if [ ! -f "$PROFILE_DIR/SOUL.md" ]; then
   install -o "$AGENT_USER" -g "$AGENT_GROUP" -m 0600 "$PREFIX/profile/SOUL.md" "$PROFILE_DIR/SOUL.md"
 fi
@@ -230,6 +235,8 @@ if [ -n "$HOOK_PORT$HOOK_PROFILE" ] || [ -f "$HOOK_CONF" ]; then
   hook config set platforms.webhook.enabled true >/dev/null
   hook config set platforms.webhook.extra.host 127.0.0.1 >/dev/null  # this machine only
   hook config set platforms.webhook.extra.port "$HOOK_PORT" >/dev/null
+  # The profile that talks to the person schedules reminders too: plain, as the check-ins.
+  hook config set cron.wrap_response false >/dev/null
   # Each route starts an agent run of its own, in the gateway, so the session's id reaches
   # it in the prompt. It has the profile's MCP servers, fitbot's tools among them.
   route() {  # NAME PROMPT: subscribes the route and prints its secret

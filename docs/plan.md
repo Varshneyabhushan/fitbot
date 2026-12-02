@@ -71,7 +71,8 @@ dist/
   profile/              the Hermes distribution: overlay seeds only
     distribution.yaml   name, version, hermes_requires, env_requires, distribution_owned
     SOUL.md             generic persona template, no names
-    config.yaml         minimal starter config: external_dirs, plugin, display, gateway
+    config.yaml         minimal starter config: external_dirs, plugin, display, gateway;
+                        cron.wrap_response false, so scheduled messages arrive plain
     cron/jobs.json      check-in jobs, arrive paused
   config/fitbot.toml    the data service's limits
   skills/               the practice half of the domain, loaded through skills.external_dirs

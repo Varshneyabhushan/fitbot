@@ -8,3 +8,7 @@ skills:
 mcp_servers:
   fitbot:
     command: /opt/fitbot/bin/fitbot-mcp
+# Scheduled messages are delivered as the agent wrote them, without Hermes's "Cronjob
+# Response" header and footer (install.sh sets this again on every run).
+cron:
+  wrap_response: false
