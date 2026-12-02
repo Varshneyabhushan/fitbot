@@ -185,6 +185,12 @@ body.full .status { display: none; } /* the session shows what is waiting in its
 .chip.live { animation: live 1.2s ease-in-out infinite; }
 @keyframes live { 50% { outline-color: var(--accent); } }
 @media (prefers-reduced-motion: reduce) { .chip.live { animation: none; outline-color: var(--accent); } }
+/* A set the agent (or another phone) just changed: marked for a moment. */
+.chip.changed, .title.changed { animation: changed 1s ease-in-out 3; }
+@keyframes changed { 50% { box-shadow: 0 0 0 4px var(--accent); } }
+.title.changed { border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) { .chip.changed, .title.changed { animation: none; box-shadow: 0 0 0 3px var(--accent); } }
+.notice.update { border-color: var(--accent); color: var(--accent); }
 .chip.add { min-width: 52px; border-style: dashed; color: var(--muted); font-size: 20px; }
 .panel { border-top: 1px solid var(--line); padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; background: var(--bg); }
 .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }

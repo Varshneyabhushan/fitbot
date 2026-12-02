@@ -12,6 +12,13 @@ export function clock(ms) {
   return m + ':' + String(r).padStart(2, '0');
 }
 
+// A stopwatch's face: "00:00", "01:30", "1:02:05".
+export function stopwatch(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), r = s % 60;
+  if (m >= 60) return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+  return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+}
+
 export function offset(date) {
   let min = -date.getTimezoneOffset();
   const sign = min < 0 ? '-' : '+';

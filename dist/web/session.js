@@ -1,16 +1,26 @@
-// The session screen: an overview of set chips and a focus mode that goes set by set.
-// Start counts the working time, with the set's load and reps open to change until End set
-// logs it; Log records a set as it stands, done without the timer. Either way the screen
-// turns to the rest timer, which counts down, then past zero (with a beep) until the next
-// set. Every write goes through the outbox, so a set is never lost for want of
-// signal; reopened, the screen rebuilds from the session, from what is still waiting to be
-// sent, and from the sets added on this phone that nothing has been logged in yet.
+// The session screen: an overview of set chips and a focus mode that goes set by set; a
+// session in progress opens on the set in hand. Start counts the working time, with the
+// set's load and reps open to change until End set logs it; Log records a set as it
+// stands, done without the timer. Either way the screen turns to the rest timer, which
+// counts up from 00:00, so the person sees how long they have rested, and beeps when the
+// planned rest is reached. Every write goes through the outbox, so a set is never lost for
+// want of signal; reopened, the screen rebuilds from the session, from what is still
+// waiting to be sent, and from the sets added on this phone that nothing has been logged
+// in yet.
+//
+// The agent may change the session while it is open (a new plan for the day, a set the
+// person told it about), so the screen reads it again every few seconds and redraws what
+// changed, keeping what the person is doing: the set in hand, its timer, the values they
+// typed, and the field under their fingers.
 
 import * as api from './api.js';
-import { esc, kg, clock, offset, range, icons, armed, duration } from './ui.js';
+import { esc, kg, clock, stopwatch, offset, range, icons, armed, duration } from './ui.js';
 
 const CACHE = 'fitbot.session.';
 const LAST = 'fitbot.last.';
+const POLL_MS = 5000; // how often an open session is read again for changes made elsewhere
+const CALM_MS = 1000; // no redraw this soon after a touch, so a tap lands where it was aimed
+const FLASH_MS = 4000; // how long a set changed elsewhere stays marked
 
 function load(key, fallback) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
 function save(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage full or off */ } }
@@ -45,8 +55,12 @@ export function sessionScreen(root, id) {
   const sid = Number(id);
   const EXTRA = CACHE + id + '.extra'; // sets added here: [{exercise, unilateral}]
   let S = null; // {id, workout, start, ended, end, slots, groups}
-  const ui = { mode: 'overview', phase: 'ready', sel: 0, last: null, workStart: 0, restStart: 0, restPlan: null, alerted: true, error: null, adding: false, need: null, loggedAt: 0, paused: null };
+  const ui = { mode: 'overview', phase: 'ready', sel: 0, last: null, workStart: 0, restStart: 0, restPlan: null, alerted: true, error: null, adding: false, need: null, loggedAt: 0, paused: null,
+    pressedAt: 0, updated: 0, flash: new Set() };
   let exercises = null, lock = null, alive = true;
+  let seen = null, held = null, polling = false; // the server's session as last applied; a newer one not yet drawn
+  let outboxMoves = 0; // counts the outbox's changes: a read that crossed one may be older than the screen
+  let template = null; // the workout's own sets, by exercise, to tell its loads from a plan made for the day
   const saveTimers = new Map(); // slot → {timer, save}
   const lastTime = {}; // exercise, lower case → {date, sets} from its latest other session
   const asked = new Set(); // the exercises whose history the server has answered for
@@ -57,6 +71,7 @@ export function sessionScreen(root, id) {
     try {
       session = await api.get('/api/sessions/' + id);
       save(CACHE + id, session);
+      seen = JSON.stringify(session);
     } catch (err) {
       session = load(CACHE + id, null);
       if (!session) { root.innerHTML = '<div class="page full"><div class="loading">' + (err.status === 404 ? 'No such session.' : 'Could not load the session. Check your connection.') + ' <a href="#/" style="text-decoration:underline">Today</a></div></div>'; return; }
@@ -66,6 +81,27 @@ export function sessionScreen(root, id) {
     build(withWaiting(session));
     wake();
     fetchLast();
+    fetchTemplate(session.workout_id);
+  }
+
+  // The workout the session was started from, as it is saved: a planned set the same as
+  // the workout's is the template's, not a plan made for today.
+  async function fetchTemplate(workoutId) {
+    if (!workoutId) return;
+    try {
+      const w = await api.get('/api/workouts/' + workoutId);
+      const byName = {};
+      for (const p of w.sets || []) (byName[p.exercise.toLowerCase()] ||= []).push(p);
+      template = byName;
+      if (alive && S && !typing()) render();
+    } catch (err) { /* offline, or the workout is gone: every plan reads as a plan */ }
+  }
+
+  const PLAN_FIELDS = ['set_type', 'repetitions_min', 'repetitions_max', 'amrap', 'load_min', 'load_max', 'load_percent_1rm'];
+  function fromTemplate(slot) {
+    if (!template || !slot.planned || !slot.prescribed) return false;
+    const w = (template[slot.exercise.toLowerCase()] || [])[slot.planIndex];
+    return !!w && PLAN_FIELDS.every((f) => (w[f] ?? null) === (slot.prescribed[f] ?? null));
   }
 
   function withWaiting(session) {
@@ -96,7 +132,7 @@ export function sessionScreen(root, id) {
   // The session's own plan becomes slots, one per set to do (one per side for an exercise
   // done one side at a time); its performed sets fill them in order. A set done beyond
   // the plan is a slot of its own, and so is a set added here and not done yet.
-  function build(session) {
+  function model(session) {
     const slots = [], groups = [], byName = {};
     const group = (name, unilateral) => {
       const key = name.toLowerCase();
@@ -104,12 +140,14 @@ export function sessionScreen(root, id) {
       return byName[key];
     };
     const add = (g, slot) => { slot.group = g; g.slots.push(slot); slot.index = slots.length; slots.push(slot); };
+    const planCount = {};
     (session.prescribed_sets || []).forEach((p) => {
       const g = group(p.exercise, p.unilateral);
       const n = p.set_type === 'warmup' ? 'W' : String(++g.working);
+      const key = p.exercise.toLowerCase(), planIndex = planCount[key] = (planCount[key] ?? -1) + 1;
       (p.unilateral ? ['left', 'right'] : [null]).forEach((side) => {
         const load = p.load_max != null ? p.load_max : p.load_min;
-        add(g, { exercise: p.exercise, side, setType: p.set_type, label: n + (side ? side[0].toUpperCase() : ''), planned: true,
+        add(g, { exercise: p.exercise, side, setType: p.set_type, label: n + (side ? side[0].toUpperCase() : ''), planned: true, prescribed: p, planIndex,
           planLoad: load, planReps: range(p.repetitions_min, p.repetitions_max) + (p.amrap ? '+' : ''),
           load, reps: p.repetitions_min != null ? p.repetitions_min : p.repetitions_max,
           note: p.notes, restMs: p.rest_ms, done: false, performedId: null, workMs: null, time: null });
@@ -139,18 +177,102 @@ export function sessionScreen(root, id) {
         }
       }
     }
-    S = { id: session.id, workout: session.workout || 'Training session', start: Date.parse(session.start_time),
+    return { id: session.id, workout: session.workout || 'Training session', start: Date.parse(session.start_time),
       ended: !!session.end_time, end: session.end_time ? Date.parse(session.end_time) : null, slots, groups };
-    const openSlot = nextOpen(-1);
-    ui.sel = openSlot != null ? openSlot : Math.max(0, slots.length - 1);
-    const lastDone = slots.filter((s) => s.done && s.time).sort((a, b) => Date.parse(a.time) - Date.parse(b.time)).pop();
-    if (S.ended) ui.phase = 'ended';
-    else if (openSlot == null && slots.length) ui.phase = 'finished';
-    else if (lastDone) {
-      ui.phase = 'rest'; ui.last = lastDone.index; ui.restStart = Date.parse(lastDone.time); ui.restPlan = lastDone.restMs;
-      ui.alerted = !ui.restPlan || Date.now() - ui.restStart > ui.restPlan; // no beep for a rest that ended while away
-    } else ui.phase = 'ready';
+  }
+
+  // Opened: a session in progress shows the set in hand, front and centre.
+  function build(session) {
+    S = model(session);
+    ui.mode = !S.ended && nextOpen(-1) != null ? 'focus' : 'overview';
+    settle(null);
     render();
+  }
+
+  // A slot's place in the session, the same before and after the session is read again.
+  const keyOf = (s) => s.exercise.toLowerCase() + '|' + (s.side || '') + '|' + s.label;
+  const findKey = (key) => (key == null ? null : S.slots.find((s) => keyOf(s) === key) || null);
+
+  // The phase, the set in hand and the rest, from the session as it now is. `before` is
+  // what the screen showed before the session was read again: the set in hand, its timer
+  // and the rest go on where they still can.
+  function settle(before) {
+    const openSlot = nextOpen(-1);
+    const sel = before ? findKey(before.sel) : null;
+    const lastDone = S.slots.filter((s) => s.done && s.time).sort((a, b) => Date.parse(a.time) - Date.parse(b.time)).pop();
+    if (before && before.phase === 'working' && sel && !sel.done && !S.ended) { // the set under way goes on
+      ui.sel = sel.index;
+      const last = findKey(before.last);
+      ui.last = last ? last.index : null;
+      return;
+    }
+    ui.sel = sel && (!sel.done || before.selDone) ? sel.index : openSlot != null ? openSlot : Math.max(0, S.slots.length - 1);
+    ui.paused = null;
+    if (S.ended) { ui.phase = 'ended'; ui.mode = 'overview'; release(); return; }
+    if (before && before.phase === 'ended') wake();
+    if (openSlot == null && S.slots.length) { ui.phase = 'finished'; return; }
+    if (!lastDone) { ui.phase = 'ready'; ui.last = null; ui.restStart = 0; return; }
+    const at = Date.parse(lastDone.time);
+    ui.last = lastDone.index;
+    if (before && (before.phase === 'rest' || before.phase === 'ready') && at === ui.restStart) {
+      ui.phase = before.phase; // the same rest: its planned length, +30s included, stays
+      return;
+    }
+    ui.phase = 'rest'; ui.restStart = at; ui.restPlan = lastDone.restMs;
+    ui.alerted = !ui.restPlan || Date.now() - ui.restStart > ui.restPlan; // no beep for a rest that ended while away
+  }
+
+  // ---- Changes made elsewhere: the agent's, or another phone's. ----
+  async function poll() {
+    if (!alive || !S || S.ended || polling || document.hidden) return;
+    polling = true;
+    const moves = outboxMoves;
+    try {
+      const session = await api.get('/api/sessions/' + id);
+      const text = JSON.stringify(session);
+      if (!alive || text === seen || moves !== outboxMoves) return; // a write crossed it: read again next time
+      seen = text;
+      save(CACHE + id, session);
+      held = session;
+      applyHeld();
+    } catch (err) {
+      if (err.status === 404 && alive) { ui.error = 'This session was deleted elsewhere.'; S.ended = true; ui.phase = 'ended'; ui.mode = 'overview'; release(); render(); }
+      /* otherwise offline: the next poll tries again */
+    } finally { polling = false; }
+  }
+
+  // Not under the person's fingers: never while they type, or just after they touched the
+  // screen; tick() tries again.
+  function applyHeld() {
+    if (!held || !S || typing() || ui.adding || Date.now() - ui.pressedAt < CALM_MS) return;
+    const session = held;
+    held = null;
+    saveNow(); // edits waiting for the pause join the outbox, so the rebuild keeps them
+    const old = new Map(S.slots.map((s) => [keyOf(s), s]));
+    const selSlot = S.slots[ui.sel], lastSlot = ui.last != null ? S.slots[ui.last] : null;
+    const before = { phase: ui.phase, sel: selSlot ? keyOf(selSlot) : null, selDone: !!(selSlot && selSlot.done), last: lastSlot ? keyOf(lastSlot) : null };
+    S = model(withWaiting(session));
+    const changed = new Set();
+    let planned = [...old.keys()].some((k) => !findKey(k)), logged = false;
+    for (const s of S.slots) {
+      const o = old.get(keyOf(s));
+      if (!o) { changed.add(keyOf(s)); if (s.done) logged = true; else planned = true; continue; }
+      if (s.done && !o.done) { changed.add(keyOf(s)); logged = true; }
+      if (!s.done && o.touched) { // what they typed stays theirs; the rest follows the new plan
+        for (const f of Object.keys(o.touched)) s[f] = o[f];
+        s.touched = o.touched;
+      }
+      if (!s.done && (o.planLoad !== s.planLoad || o.planReps !== s.planReps || o.note !== s.note || o.restMs !== s.restMs || o.setType !== s.setType)) { changed.add(keyOf(s)); planned = true; }
+    }
+    ui.need = null;
+    settle(before);
+    fill();
+    if (planned || logged) {
+      ui.updated = Date.now(); ui.flash = changed;
+      ui.updateText = planned ? 'Today\'s plan was updated.' : 'A set logged elsewhere was added.';
+    }
+    render();
+    fetchLast(); // an exercise new to the session
   }
 
   function newSlot(g, side, n) {
@@ -170,7 +292,8 @@ export function sessionScreen(root, id) {
 
   // ---- What was done last time, per exercise; it also fills sets with no plan. ----
   async function fetchLast() {
-    for (const g of S.groups) {
+    if (!S) return;
+    for (const g of S.groups.slice()) {
       const key = g.name.toLowerCase();
       if (key in lastTime) continue;
       lastTime[key] = load(LAST + key, null);
@@ -184,6 +307,11 @@ export function sessionScreen(root, id) {
       } catch (err) { /* offline, or never done: what was kept, if anything */ }
     }
     if (!alive || !S) return;
+    if (!fill()) render();
+  }
+
+  // Sets with no plan start from last time's numbers. Whether the person is typing.
+  function fill() {
     const busy = typing();
     for (const s of S.slots) {
       if (s.done || (busy && s.index === ui.sel)) continue; // not under the person's fingers
@@ -192,7 +320,7 @@ export function sessionScreen(root, id) {
       if (s.load == null && s.planLoad == null && l.load != null) s.load = l.load;
       if (s.reps == null && l.reps != null) s.reps = l.reps;
     }
-    if (!busy) render();
+    return busy;
   }
 
   function typing() { const a = document.activeElement; return !!(a && a.tagName === 'INPUT' && root.contains(a)); }
@@ -249,6 +377,7 @@ export function sessionScreen(root, id) {
   // A set's load or reps. One already logged is saved after a pause in the changes.
   function change(slot, field, value) {
     slot[field] = value;
+    slot.touched = { ...slot.touched, [field]: true }; // the person's own value, kept over a new plan
     if (field === 'reps' && value != null && ui.need === slot.index) ui.need = null;
     if (!slot.performedId) return;
     const pending = () => {
@@ -376,7 +505,8 @@ export function sessionScreen(root, id) {
   function planLine(s) {
     const l = lastFor(s);
     const history = l ? 'Last ' + setWords(l.load, l.reps) : asked.has(s.exercise.toLowerCase()) ? 'No comparable history' : '';
-    return [s.planReps || s.planLoad != null ? 'Plan ' + setWords(s.planLoad, s.planReps || null) : '', history].filter(Boolean).join(' · ');
+    const plan = s.planReps || s.planLoad != null ? (fromTemplate(s) ? 'Template ' : 'Plan ') + setWords(s.planLoad, s.planReps || null) : '';
+    return [plan, history].filter(Boolean).join(' · ');
   }
 
   const chipText = (s) => (s.load == null && s.reps == null && s.workMs ? clock(s.workMs) : setLabel(s.load, s.reps));
@@ -394,7 +524,7 @@ export function sessionScreen(root, id) {
         g.slots.map((s) => {
           const waiting = s.done && typeof s.performedId === 'string' && api.resolved(s.performedId) == null;
           const live = s.index === ui.sel && ui.phase === 'working';
-          const cls = 'chip' + (s.done ? (waiting ? ' waiting' : ' done') : (S.ended ? ' skipped' : '')) + (s.index === ui.sel ? ' sel' : '') + (live ? ' live' : '');
+          const cls = 'chip' + (s.done ? (waiting ? ' waiting' : ' done') : (S.ended ? ' skipped' : '')) + (s.index === ui.sel ? ' sel' : '') + (live ? ' live' : '') + (flashing(s) ? ' changed' : '');
           return '<button type="button" class="' + cls + '" data-act="pick" data-slot="' + s.index + '" aria-pressed="' + (s.index === ui.sel) + '" aria-label="' + esc(chipLabel(s)) +
             '"><b class="num">' + chipText(s) + '</b><span class="num">' + s.label + (s.workMs ? ' · ' + clock(s.workMs) : '') + '</span></button>';
         }).join('') + (S.ended ? '' : '<button type="button" class="chip add" data-act="add-set" data-group="' + gi + '" aria-label="Another set of ' + esc(g.name) + '">+</button>') +
@@ -479,7 +609,7 @@ export function sessionScreen(root, id) {
     const stage = (body, actions, center) => '<div class="view">' + head + '<main class="stage"><div class="stage-body' + (center ? ' center' : '') + '">' + body + '</div><div class="actions">' + actions + '</div></main></div>';
     const line = planLine(s);
     // The set in hand: what it is, and its load and reps, open to change.
-    const current = '<div class="title"><span class="muted" style="font-size:13px">' + setText + '</span><h1>' + esc(s.exercise) + '</h1>' +
+    const current = '<div class="title' + (flashing(s) ? ' changed' : '') + '"><span class="muted" style="font-size:13px">' + setText + '</span><h1>' + esc(s.exercise) + '</h1>' +
       (line ? '<span class="muted num" style="font-size:14px">' + esc(line) + '</span>' : '') +
       (s.note ? '<span class="muted" style="font-size:14px">' + esc(s.note) + '</span>' : '') +
       (ui.phase !== 'working' && resting() ? '<span class="num rest-line"><span data-tick="restlabel">Rest</span> <span data-tick="rest"></span></span>' : '') + '</div>' +
@@ -526,8 +656,11 @@ export function sessionScreen(root, id) {
 
   function errorView() {
     const msg = ui.error || api.status().error;
-    return msg ? '<div class="notice" role="alert" style="margin:0 16px 8px"><span>' + esc(msg) + '</span><button type="button" data-act="dismiss">Dismiss</button></div>' : '';
+    return (msg ? '<div class="notice" role="alert" style="margin:0 16px 8px"><span>' + esc(msg) + '</span><button type="button" data-act="dismiss">Dismiss</button></div>' : '') +
+      '<div class="notice update' + (Date.now() - ui.updated < FLASH_MS * 2 ? '' : ' hidden') + '" role="status" data-tick="update" style="margin:0 16px 8px"><span>' + esc(ui.updateText || '') + '</span></div>';
   }
+
+  const flashing = (s) => Date.now() - ui.updated < FLASH_MS && ui.flash.has(keyOf(s));
 
   function render() {
     if (!S || !alive) return;
@@ -543,17 +676,19 @@ export function sessionScreen(root, id) {
     const now = Date.now(), upTo = S.end || now;
     const restGone = now - ui.restStart, left = ui.restPlan ? ui.restPlan - restGone : null, over = left != null && left < 0;
     if (resting() && over && !ui.alerted) { ui.alerted = true; beep(); }
+    if (held) applyHeld();
     const waiting = api.status().waiting;
     root.querySelectorAll('[data-tick]').forEach((el) => {
       switch (el.getAttribute('data-tick')) {
         case 'elapsed': el.textContent = S.ended ? 'Finished' : clock(upTo - S.start) + ' so far'; break;
         case 'clock': el.textContent = clock(upTo - S.start); break;
         case 'work': el.textContent = clock(now - ui.workStart); break;
-        case 'rest': el.textContent = left == null ? clock(restGone) : (over ? '+' + clock(-left) : clock(left)); el.style.color = over ? 'var(--over)' : ''; break;
+        case 'rest': el.textContent = stopwatch(restGone); el.style.color = over ? 'var(--over)' : ''; break;
         case 'restlabel': el.textContent = over ? 'Rest over' : 'Rest'; el.style.color = over ? 'var(--over)' : ''; break;
         case 'waiting': el.textContent = waiting ? waiting + ' to send' : ''; el.classList.toggle('hidden', !waiting); break;
+        case 'update': el.classList.toggle('hidden', now - ui.updated >= FLASH_MS * 2); break;
         case 'ring':
-          el.setAttribute('stroke-dashoffset', left == null || over ? '0' : (691.15 * restGone / ui.restPlan).toFixed(1));
+          el.setAttribute('stroke-dashoffset', left == null || over ? '0' : (691.15 * left / ui.restPlan).toFixed(1)); // fills as the rest goes on
           el.setAttribute('stroke', over ? 'var(--over)' : 'var(--accent)'); break;
       }
     });
@@ -565,7 +700,8 @@ export function sessionScreen(root, id) {
     try { lock = await navigator.wakeLock.request('screen'); } catch (e) { lock = null; }
   }
   function release() { if (lock) { lock.release().catch(() => {}); lock = null; } }
-  const onVisible = () => { if (!document.hidden) wake(); };
+  const onVisible = () => { if (!document.hidden) { wake(); poll(); } };
+  const onPress = () => { ui.pressedAt = Date.now(); };
 
   function onClick(event) {
     unlockAudio();
@@ -639,6 +775,7 @@ export function sessionScreen(root, id) {
     if (s && value != null && !isFinite(value)) el.value = s[el.getAttribute('data-field')] ?? '';
   }
 
+  root.addEventListener('pointerdown', onPress);
   root.addEventListener('click', onClick);
   root.addEventListener('submit', onSubmit);
   root.addEventListener('input', onInput);
@@ -647,17 +784,21 @@ export function sessionScreen(root, id) {
   // Redraw when a set has been sent (its chip stops waiting), unless that would take a
   // field from under the person's fingers.
   const stopListening = api.onChange(() => {
+    outboxMoves++;
     const active = document.activeElement;
     if (ui.mode === 'overview' && !(active && root.contains(active) && active.tagName === 'INPUT')) render();
   });
   const timerId = setInterval(tick, 250);
+  const pollId = setInterval(poll, POLL_MS);
   root.innerHTML = '<div class="page full"><div class="loading">Loading the session…</div></div>';
   open();
 
   return function close() {
     alive = false;
     clearInterval(timerId);
+    clearInterval(pollId);
     saveNow();
+    root.removeEventListener('pointerdown', onPress);
     root.removeEventListener('click', onClick);
     root.removeEventListener('submit', onSubmit);
     root.removeEventListener('input', onInput);

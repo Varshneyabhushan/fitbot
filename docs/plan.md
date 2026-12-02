@@ -334,13 +334,23 @@ host's, so it lives in the host's settings, never in the build; without it there
 | `PATCH /api/sets/{id}` · `DELETE` | `update_set` · `delete_set` |
 
 The session screen is the page designed for the session: an overview of set chips and a
-focus mode that goes set by set. Start counts the working time, with the set's load and
-reps open to change; End logs the set as it then reads (with its `duration_ms` and
-`time`) and turns the screen to the rest timer, which counts down and then past zero
-until the next Start. The set just logged shows as one line, which opens it in the
-overview to be corrected, and Finish ends the session. Each set shows its plan, its note
-and what was done last time, or that there is no comparable history. Reopened, it
+focus mode that goes set by set, which a session in progress opens on, the set in hand
+front and centre. Start counts the working time, with the set's load and reps open to
+change; End logs the set as it then reads (with its `duration_ms` and `time`) and turns
+the screen to the rest timer, which counts up from 00:00, so the person sees how long
+they have rested, and marks (with a beep) when the planned rest is reached. The set just
+logged shows as one line, which opens it in the overview to be corrected, and Finish
+ends the session. Each set shows its plan, its note and what was done last time, or
+that there is no comparable history; a plan the same as the workout's own reads as the
+template's ("Template"), one made for the day as the plan ("Plan"). Reopened, it
 rebuilds from `get_session`, the rest still running from the last set's end.
+
+While it is open, the screen reads the session again every 5 seconds and, when the
+agent (or another phone) has changed it, redraws in place, marks the sets that changed,
+and says so. It keeps what the person is doing: the set under way and its timer, the
+rest, the values they typed into a set not yet logged, and it never redraws while they
+type or just after they touch the screen. A read that crossed one of the phone's own
+writes is dropped, so a set just sent never flickers out.
 
 The gym may have no signal, so the app's writes go through a queue kept on the phone:
 each is sent in order, and one that cannot be sent waits and is retried until it is,
@@ -348,8 +358,8 @@ with the screen showing what is waiting. A set keeps the time it was done, so se
 it late changes nothing. Before a set is sent again after a lost reply, the app looks
 for it in the session (same exercise and time) so it is not logged twice.
 
-The agent sees what the app writes, and the app what the agent writes: both use the
-same tables. Talking to the agent stays in the chat (Discord, or any Hermes client).
+The agent sees what the app writes, and the app what the agent writes, within seconds on
+the open session screen: both use the same tables. Talking to the agent stays in the chat (Discord, or any Hermes client).
 
 ### Backups
 
