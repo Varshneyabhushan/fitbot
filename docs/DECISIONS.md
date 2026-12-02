@@ -3,6 +3,41 @@
 Why fitbot is built the way it is. Newest first. Each entry says what was decided, why,
 and what was rejected.
 
+## 2026-12-02: The agent plans a session started in the app; the app shows it live
+
+**Decided.** Three changes, from the person's feedback after training with the app.
+
+- *Live.* The open session screen reads the session again every 5 seconds and redraws
+  what changed, keeping what the person is doing (the set under way, its timer, values
+  typed and not yet logged, a field being typed in). The agent changes a session with
+  the same tools as before; nothing tells the app.
+- *Planned at start.* Starting a session from a workout in the app tells the agent, as
+  finishing one does: a second signed webhook route, set up by `install.sh
+  --session-webhook`. The agent plans the day (references/next-workout.md, "A session
+  started in the app") and replaces the session's template copy with its plan, which
+  the app shows within seconds. Until then, and when the webhook is not set up, a plan
+  the same as the workout's reads "Template" in the app, one made for the day "Plan".
+- *Coach.* The skills, SOUL and the check-ins' prompts tell the agent to lead with its
+  own judgement of what to do next, and, when the plan isn't happening, to find out
+  what got in the way and offer a workable plan, without guilt or blame. The rest timer
+  counts up from 00:00. Pinch-zoom works again except on the workout's controls.
+
+**Why.** The person found the agent read like a reporter: a plan came only when asked,
+the template's loads were what the app offered at the gym, and a change the agent made
+during a session did not show until the page was reloaded. This supersedes, for a
+session started in the app, "the app waking the agent when a session starts" rejected
+on 2026-11-29: with the screen live, the agent's plan reaches the person while they
+warm up, and asking first is a step they skipped in practice. Polling is the simplest
+way to see the agent's writes: they go through the data service, in another process,
+so fitbot-web learns of them only by reading; a read every 5 seconds of one session on
+localhost costs nothing that matters. Blocking every pinch kept accidental zooms out
+but locked out anyone who needs the page larger.
+
+**Rejected.** Server-sent events or a WebSocket (fitbot-web would still have to poll
+the database to learn of a write, and keep connections open through the proxy); the
+app suggesting loads itself (a load is a judgement, principles 1); one webhook route
+for both events with a prompt that branches on the event.
+
 ## 2026-11-29: The web app tells the agent when a session is finished
 
 **Decided.** When a session is ended through the web app, `fitbot-web` sends a signed

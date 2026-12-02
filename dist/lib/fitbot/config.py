@@ -79,8 +79,19 @@ def session_webhook() -> tuple[str, str] | None:
     """The agent's webhook for a finished session, as (URL, secret): $FITBOT_SESSION_
     WEBHOOK_URL and _SECRET, which install.sh --session-webhook gives fitbot-web. None
     without both, and then nothing is sent."""
-    url = os.environ.get("FITBOT_SESSION_WEBHOOK_URL", "").strip()
-    secret = os.environ.get("FITBOT_SESSION_WEBHOOK_SECRET", "").strip()
+    return _webhook("FITBOT_SESSION_WEBHOOK")
+
+
+def session_start_webhook() -> tuple[str, str] | None:
+    """The agent's webhook for a session started from a workout, as (URL, secret):
+    $FITBOT_SESSION_START_WEBHOOK_URL and _SECRET, set up with the other one. None
+    without both, and then nothing is sent."""
+    return _webhook("FITBOT_SESSION_START_WEBHOOK")
+
+
+def _webhook(prefix: str) -> tuple[str, str] | None:
+    url = os.environ.get(prefix + "_URL", "").strip()
+    secret = os.environ.get(prefix + "_SECRET", "").strip()
     return (url, secret) if secret and WEB_URL.match(url) else None
 
 

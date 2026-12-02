@@ -13,7 +13,7 @@ from unittest import mock
 import support  # noqa: F401  (puts the package on the path)
 
 from fitbot import config
-from fitbot.integrations.session_webhook import session_finished
+from fitbot.integrations.session_webhook import session_finished, session_started
 
 SECRET = "s3cret-of-the-route"
 
@@ -54,9 +54,18 @@ class SessionWebhookTest(unittest.TestCase):
         signed = headers["x-webhook-timestamp"].encode() + b"." + body
         self.assertEqual(headers["x-webhook-signature-v2"],
                          hmac.new(SECRET.encode(), signed, hashlib.sha256).hexdigest())
-        self.assertEqual(headers["x-request-id"], "fitbot-session-7-2026-11-28T07:00:00Z")
+        self.assertEqual(headers["x-request-id"], "fitbot-session-7-finished-2026-11-28T07:00:00Z")
         self.assertEqual(json.loads(body), {"event_type": "session_finished", "session_id": 7,
                                             "end_time": "2026-11-28T07:00:00Z"})
+
+    def test_a_start_is_its_own_event(self):
+        self.assertTrue(session_started(self.url, SECRET, 7, "2026-11-28T06:00:00Z",
+                                        waits=(), sleep=lambda _: None))
+        headers, body = self.received[0]
+        headers = {k.lower(): v for k, v in headers.items()}
+        self.assertEqual(json.loads(body), {"event_type": "session_started", "session_id": 7,
+                                            "start_time": "2026-11-28T06:00:00Z"})
+        self.assertEqual(headers["x-request-id"], "fitbot-session-7-started-2026-11-28T06:00:00Z")
 
     def test_retried_while_the_gateway_is_not_ready(self):
         self.statuses = [503, 429]
@@ -74,12 +83,14 @@ class SessionWebhookTest(unittest.TestCase):
                 self.assertNotIn(SECRET, said)
 
     def test_set_up_only_with_a_url_and_a_secret(self):
-        url, secret = "FITBOT_SESSION_WEBHOOK_URL", "FITBOT_SESSION_WEBHOOK_SECRET"
-        for env, expected in (({}, None), ({url: self.url}, None), ({secret: SECRET}, None),
-                              ({url: "nonsense", secret: SECRET}, None),
-                              ({url: self.url, secret: SECRET}, (self.url, SECRET))):
-            with self.subTest(env=env), mock.patch.dict("os.environ", env, clear=True):
-                self.assertEqual(config.session_webhook(), expected)
+        for prefix, read in (("FITBOT_SESSION_WEBHOOK", config.session_webhook),
+                             ("FITBOT_SESSION_START_WEBHOOK", config.session_start_webhook)):
+            url, secret = prefix + "_URL", prefix + "_SECRET"
+            for env, expected in (({}, None), ({url: self.url}, None), ({secret: SECRET}, None),
+                                  ({url: "nonsense", secret: SECRET}, None),
+                                  ({url: self.url, secret: SECRET}, (self.url, SECRET))):
+                with self.subTest(env=env), mock.patch.dict("os.environ", env, clear=True):
+                    self.assertEqual(read(), expected)
 
 
 if __name__ == "__main__":

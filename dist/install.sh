@@ -18,13 +18,14 @@
 # --web-url is where the person opens it (https://host[:port]), kept in the same file;
 # with it, the agent's tools give the link to a session. It installs the web app too.
 #
-# --session-webhook makes the web app tell the agent when a session is finished: it enables
-# the Hermes webhook of the profile that talks to the person (--webhook-profile, `fitbot`
-# unless given) on 127.0.0.1:PORT (8644 unless given), adds a route there that starts the
-# agent with the session's id and delivers its debrief to --deliver (which it therefore
-# needs), and gives the web app the route's secret, which Hermes generates, in
-# /etc/fitbot/web-webhook.conf (root only). Kept across upgrades. Restart that profile's
-# gateway afterwards.
+# --session-webhook makes the web app tell the agent when a session is started from a
+# workout, so it plans the day's sets, and when one is finished, so it debriefs it: it
+# enables the Hermes webhook of the profile that talks to the person (--webhook-profile,
+# `fitbot` unless given) on 127.0.0.1:PORT (8644 unless given), adds a route there for
+# each that starts the agent with the session's id and delivers its reply to --deliver
+# (which it therefore needs), and gives the web app the routes' secrets, which Hermes
+# generates, in /etc/fitbot/web-webhook.conf (root only). Kept across upgrades: an
+# upgrade adds a route that is missing. Restart that profile's gateway afterwards.
 #
 # Safe to run again: that is the upgrade. It installs the core root-owned in /opt/fitbot,
 # creates the OS users and directories, starts the data service, and installs (or
@@ -209,7 +210,7 @@ if [ ! -f "$PROFILE_DIR/SOUL.md" ]; then
   install -o "$AGENT_USER" -g "$AGENT_GROUP" -m 0600 "$PREFIX/profile/SOUL.md" "$PROFILE_DIR/SOUL.md"
 fi
 
-echo "== telling the agent about finished sessions (optional)"
+echo "== telling the agent about started and finished sessions (optional)"
 HOOK_CONF=/etc/fitbot/web-webhook.conf
 kept() { sed -n "s/^$1=//p" "$HOOK_CONF" 2>/dev/null || true; }
 if [ -n "$HOOK_PORT$HOOK_PROFILE" ] || [ -f "$HOOK_CONF" ]; then
@@ -229,21 +230,28 @@ if [ -n "$HOOK_PORT$HOOK_PROFILE" ] || [ -f "$HOOK_CONF" ]; then
   hook config set platforms.webhook.enabled true >/dev/null
   hook config set platforms.webhook.extra.host 127.0.0.1 >/dev/null  # this machine only
   hook config set platforms.webhook.extra.port "$HOOK_PORT" >/dev/null
-  # The route starts an agent run of its own, in the gateway, so the session's id reaches
+  # Each route starts an agent run of its own, in the gateway, so the session's id reaches
   # it in the prompt. It has the profile's MCP servers, fitbot's tools among them.
-  hook webhook subscribe fitbot-session --skills strength-training \
-    --deliver "${DELIVER%%:*}" --deliver-chat-id "${DELIVER#*:}" \
-    --prompt 'The person has just finished training session {session_id} in the web app, at {end_time}. Read it with get_session, compare it with its plan and with exercise_history, and send them a short debrief: what they did against the plan, what changed from before, and one thing for next time. Say what is missing rather than guessing.' >/dev/null
-  secret="$(as_agent /usr/bin/python3 -I -c 'import json, sys
-print(json.load(open(sys.argv[1]))["fitbot-session"]["secret"])' "$hook_home/webhook_subscriptions.json")"
-  [[ "$secret" =~ ^[A-Za-z0-9_-]{20,}$ ]] || die "Hermes gave no usable webhook secret"
+  route() {  # NAME PROMPT: subscribes the route and prints its secret
+    hook webhook subscribe "$1" --skills training,strength-training \
+      --deliver "${DELIVER%%:*}" --deliver-chat-id "${DELIVER#*:}" --prompt "$2" >/dev/null
+    local secret
+    secret="$(as_agent /usr/bin/python3 -I -c 'import json, sys
+print(json.load(open(sys.argv[1]))[sys.argv[2]]["secret"])' "$hook_home/webhook_subscriptions.json" "$1")"
+    [[ "$secret" =~ ^[A-Za-z0-9_-]{20,}$ ]] || die "Hermes gave no usable webhook secret for $1"
+    printf '%s' "$secret"
+  }
+  finished="$(route fitbot-session 'The person has just finished training session {session_id} in the web app, at {end_time}. Follow "After a session" in the strength-training skill (references/session.md): read it with get_session, compare it with its plan and with exercise_history, and coach them on it briefly. Say what is missing rather than guessing.')"
+  started="$(route fitbot-session-start 'The person has just started training session {session_id} in the web app, from a saved workout, at {start_time}. Follow "A session started in the app" in the strength-training skill (references/next-workout.md): plan the day for this session and change its plan with update_session; the app shows the change as it is saved. Then tell them briefly what you changed and why.')"
   ( umask 077
     printf 'FITBOT_SESSION_WEBHOOK_URL=http://127.0.0.1:%s/webhooks/fitbot-session\n' "$HOOK_PORT"
-    printf 'FITBOT_SESSION_WEBHOOK_SECRET=%s\n' "$secret"
+    printf 'FITBOT_SESSION_WEBHOOK_SECRET=%s\n' "$finished"
+    printf 'FITBOT_SESSION_START_WEBHOOK_URL=http://127.0.0.1:%s/webhooks/fitbot-session-start\n' "$HOOK_PORT"
+    printf 'FITBOT_SESSION_START_WEBHOOK_SECRET=%s\n' "$started"
     printf 'FITBOT_SESSION_WEBHOOK_PROFILE=%s\n' "$HOOK_PROFILE" ) > "$HOOK_CONF"
   chmod 0600 "$HOOK_CONF"
   systemctl restart fitbot-web.service
-  echo "finished sessions go to the profile $HOOK_PROFILE; restart its gateway to start its webhook"
+  echo "started and finished sessions go to the profile $HOOK_PROFILE; restart its gateway to start its webhook"
 else
   echo "not set up (pass --session-webhook to set it up)"
 fi

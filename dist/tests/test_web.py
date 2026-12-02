@@ -156,6 +156,26 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.send("PATCH", f"/api/sessions/{other}", end)[0], 400)
         self.assertEqual(len(told), 2)
 
+    def test_starting_from_a_workout_announces_it(self):
+        started, finished = [], []
+        client = IngestClient(self.socket_path)
+        self.api.send_op = announcing(lambda op, a: client.call(op, **a), self.api.run_query,
+                                      lambda *told: finished.append(told),
+                                      lambda *told: started.append(told))
+        workout = self.ok("POST", "/api/workouts", {"name": "Push", "sets": [
+            {"exercise": "Bench press", "repetitions_min": 5, "load_min": 60}]})["id"]
+        empty = self.ok("POST", "/api/sessions", {"start_time": "2026-11-28T06:00:00Z"})
+        self.assertEqual(started, [])  # no workout: nothing to plan
+        self.ok("DELETE", f"/api/sessions/{empty['id']}")
+        session = self.ok("POST", "/api/sessions", {"workout_id": workout,
+                                                    "start_time": "2026-11-28T07:00:00Z"})
+        self.assertEqual(started, [(session["id"], session["start_time"])])
+        self.assertTrue(session["start_time"].startswith("2026-11-28T07:00:00"))
+        self.assertEqual(finished, [])
+        # Refused, it announces nothing.
+        self.assertEqual(self.send("POST", "/api/sessions", {"workout_id": 999})[0], 404)
+        self.assertEqual(len(started), 1)
+
     def test_only_the_apps_files_are_served(self):
         self.assertEqual(self.api.page("/")[0].name, "index.html")
         self.assertEqual(self.api.page("/app.js")[1], http_api.CONTENT_TYPES[".js"])

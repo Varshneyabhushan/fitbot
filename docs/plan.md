@@ -300,15 +300,19 @@ It serves two things:
   double tap never zooms it, nor does a pinch that starts on a control (a slip of the
   hand mid-set); a pinch elsewhere does, for anyone who needs it larger.
 
-The app can tell the agent that a session was finished (`install.sh --session-webhook`).
-When a write through the REST API ends a session that was open, `fitbot-web` posts its
-id and end, in the background, to a Hermes webhook on `127.0.0.1`
-(`integrations/session_webhook.py`), signed with the route's secret, which only root and
-`fitbot-web` hold on fitbot's side. The route starts an agent run in the gateway with
-the id in its prompt and the skill `strength-training`; the run reads the session with
-fitbot's tools and its reply goes to the person's chat. Such a run has the profile's MCP
-servers and Hermes's web and vision tools, but no terminal, so it reads no SQL and links
-no device session. The write never waits on this or fails with it.
+The app can tell the agent that a session was started from a workout, and that one was
+finished (`install.sh --session-webhook`). When a write through the REST API starts a
+session following a workout, or ends one that was open, `fitbot-web` posts its id and
+start or end, in the background, to a Hermes webhook on `127.0.0.1`
+(`integrations/session_webhook.py`), one route for each, signed with that route's
+secret, which only root and `fitbot-web` hold on fitbot's side. The route starts an
+agent run in the gateway with the id in its prompt and the skills `training` and
+`strength-training`: for a start, the run plans the day and replaces the session's
+template copy with its plan (`update_session`), which the open session screen picks up;
+for an end, it reads the session and coaches the person on it. Its reply goes to the
+person's chat. Such a run has the profile's MCP servers and Hermes's web and vision
+tools, but no terminal, so it reads no SQL and links no device session. The write never
+waits on this or fails with it.
 
 The agent can hand over a session's link. `install.sh --web-url URL` keeps the address
 the person opens the app at in `/etc/fitbot/web.conf` (readable by all, like the rest of
